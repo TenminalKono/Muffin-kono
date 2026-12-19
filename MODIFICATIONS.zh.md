@@ -15,7 +15,14 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **M-01** | 修复紧跟段落后的 `$$` 块级数学公式无法渲染的 Bug | Bug 修复 | 待实施 | 本地修复 + 建议向上游提交 PR |
 | **M-02** | `==高亮==` 语法默认开启评估 | 配置 / 默认值 | 待决定 | 可先在设置页开启；如需源码默认开启再改 |
-| **M-03** | *（预留：后续个人定制需求）* | 功能 / 体验 | 规划中 | 视通用性决定是否仅保留在个人分支 |
+| **M-03** | 修复表格内含绝对值/范数公式渲染错乱并优化表格样式（对齐 Typora） | Bug 修复 / 渲染优化 | 待实施 | 通用 Bug 修复，建议提 PR |
+| **M-04** | 修复鼠标滚轮翻页呈“一段一段”卡顿跳动的问题（平滑滚动） | 体验优化 | 待实施 | 通用体验优化，可考虑提 PR |
+| **M-05** | 优化 LaTeX `\underbrace`（及 `\overbrace`）花括号渲染样式以对齐 Typora | 数学渲染优化 | 待实施 | 通用渲染优化，建议提 PR |
+| **M-06** | 支持双击行内公式全选整段公式的 LaTeX 代码（对齐 Typora） | 编辑交互增强 | 待实施 | 通用交互增强，可考虑提 PR |
+| **M-07** | 修复文档末尾标题下方空白处插入代码块/数学块时错误拆分标题的 Bug | Bug 修复 | 待实施 | 通用 Bug 修复，建议提 PR |
+| **M-08** | 支持可折叠的代码块 | 新功能 | 规划中 | 通用功能，可视实现复杂度决定是否提 PR |
+| **M-09** | 修复双击选中单词按 `Ctrl+B` 加粗（及同类行内格式快捷键）导致视口异常翻动的 Bug | Bug 修复 | 待实施 | 通用 Bug 修复，建议提 PR |
+| **M-10** | 增强 `Ctrl+F` 查找栏：全文档浅黄色高亮所有匹配项，并支持一键展开替换栏（对齐 Typora） | 体验增强 | 待实施 | 通用体验增强，建议提 PR |
 
 ---
 
@@ -113,6 +120,211 @@ Muffin 已完整实现 `==高亮==` 渲染与 HTML 导出，但默认关闭：
 
 - **零代码改动（推荐）**：直接在 Muffin 的 **偏好设置 → Markdown → 扩展语法** 中勾选 **高亮 (`==key==`)** 即可永久生效。
 - **若需源码层默认开启**：将上述 3 处默认值改为 `true`（注意先检查现有单元测试是否断言 `enableHighlight` 默认为 `false`）。
+
+---
+
+## M-03：修复表格内公式渲染错乱并优化表格样式（对齐 Typora）
+
+### 1. 需求背景 / 问题现象
+- 对比 Typora，Muffin 的表格渲染存在明显差异，且含数学公式的表格行会出现严重错乱（以 `IADC1_basic.md` 中第 192–197 行的表格为例）：
+  - **第三行（数据第 2 行，原文第 195 行）完全错乱**：单元格中的 `$|E[k]|$ or $|\varepsilon[k]|$` 含有未转义的竖线 `|`，被表格解析器误当成列分隔符拆散成 `$`、`E[k]`、`or`、`\varepsilon[k]`、`$` 等错误单元格，导致整行后半部分列错位/丢失；
+  - **第五行（数据第 4 行，原文第 197 行）公式未渲染**：单元格中的 `$E_{IADCN} = \dfrac{N!}{M_{OSR}^N} \cdot \Delta = \dfrac{2 \cdot N!}{M_{OSR}^N} \cdot \|E[k]\|_{\max}$` 显示为原始 LaTeX 源码而非渲染后的公式；
+  - 整体表格列宽分配、单元格边距与视觉样式与 Typora 仍有差距。
+
+### 2. 涉及模块与文件
+- `third_party/cmark-gfm/extensions/table.c`（`row_from_string` / `scan_table_cell` 表格单元格按 `|` 切分逻辑）
+- `third_party/cmark-gfm/extensions/math.c`（表格单元格内行内公式与 `\|` 转义交互）
+- `src/parser/CmarkGfmParser.cpp`、`src/parser/CmarkNodeAdapter.cpp`
+- `src/render/BlockLayoutBuilder.cpp`、`src/render/BlockLayout.cpp`（表格列宽分配、换行与主题样式）
+
+### 3. 设计与修改方案
+- **解析层（核心 Bug）**：在 `table.c` 扫描表格单元格时感知行内公式 `$...$` / `$$...$$` 边界（类似行内代码 `` `...` `` 的保护机制），避免将公式内的绝对值 `|x|` 误拆为表格列分隔符；同时排查并修复单元格内转义范数符号 `\|`（如 `\|E[k]\|_{\max}`）被反转义后破坏公式渲染的问题。
+- **渲染与样式层**：对比 Typora 的表格排版策略，检查列宽计算（含行内数学公式宽度测量）、行高与单元格留白，使多列宽表格在视觉上更紧凑清晰。
+
+### 4. 是否向上游提交 PR
+- [x] 通用 Bug 修复 / 合理增强（适合单独切分支提 PR）
+- [ ] 强个人偏好定制（仅保留在个人长期分支）
+
+### 5. 验证记录
+- 单元测试：待补充（在 `tests/parser/ParserMathCodeTest.cpp` 或表格测试中覆盖含 `$|x|$` 与 `$\|x\|$` 的 GFM 表格）
+- 实际文档测试：待验证（对照 Typora 检查 `IADC1_basic.md` 第 192–197 行表格的每一行与公式渲染）
+
+---
+
+## M-04：修复鼠标滚轮翻页呈“一段一段”卡顿跳动的问题
+
+### 1. 需求背景 / 问题现象
+- 使用鼠标滚轮上下翻阅文档时，页面明显呈“一段一段”的离散阶梯式跳动，缺乏流畅顺滑的滚动体验。
+
+### 2. 涉及模块与文件
+- `src/editor/EditorView.cpp`（`EditorView::wheelEvent`，第 1008–1024 行）
+- `src/editor/EditorViewViewport.cpp`（视口滚动、滚动动画 `stopScrollAnimation` 及懒加载高度估算 `viewportEstimateTimer_`）
+
+### 3. 设计与修改方案
+- 检查 `EditorView::wheelEvent` 当前直接调用 `stopScrollAnimation()` + `QAbstractScrollArea::wheelEvent(event)` 的默认离散滚轮步进逻辑，评估引入平滑滚动插值动画（对连续滚轮刻度累加目标位移并进行缓动插值，同时保留触控板高精度 `pixelDelta` 直通）。
+- 同步排查滚动过程中懒加载块高度重算（`viewportEstimateTimer_` / 锚点校正）是否加剧了分段跳动感，确保大文档滚动既平滑又不抖动。
+
+### 4. 是否向上游提交 PR
+- [x] 通用 Bug 修复 / 合理增强（适合单独切分支提 PR）
+- [ ] 强个人偏好定制（仅保留在个人长期分支）
+
+### 5. 验证记录
+- 单元测试：待补充
+- 实际文档测试：待验证（在 10,000+ 字长文档中用普通鼠标滚轮与触控板分别测试连续滚动流畅度）
+
+---
+
+## M-05：优化 LaTeX `\underbrace`（及 `\overbrace`）渲染样式以对齐 Typora
+
+### 1. 需求背景 / 问题现象
+- 在包含 `\underbrace{...}_{...}`（及嵌套 `\underbrace`）的数学公式块中，Muffin 渲染出来的下花括号是一条被横向拉伸变形、弧度怪异且显模糊的曲线，非常难看；而 Typora（MathJax）渲染出的花括号两端圆角清晰、中间水平臂平直、中心尖角利落，整体美观度差距明显（见 `IADC1_basic.md` 第 330–331 行公式对比）。
+
+### 2. 涉及模块与文件
+- `src/math/MathBuilder.cpp`（`makeHorizBrace`、`makeHorizBraceSupSub`、`makeBraceGlyph`，第 1518 行起）
+- `src/math/MathSvgGeometry.cpp`（可伸缩水平花括号 SVG 路径几何构造）
+- `src/math/MathRenderNode.cpp` / `src/math/MathRenderer.cpp`（花括号绘制与抗锯齿/缩放逻辑）
+
+### 3. 设计与修改方案
+- 排查 `makeBraceGlyph` 与 `MathSvgGeometry` 当前绘制 `\underbrace` / `\overbrace` 的实现：确认是否因将固定 SVG 整体非等比水平拉伸导致圆角和尖角严重畸变。
+- 改为标准的可伸缩三段/四段式花括号构造（固定比例的左右端点弯钩 + 固定比例的中间尖角 + 中间纯水平直线段按目标宽度伸缩），或使用 OpenType 数学字体伸缩字形组装，并调整线宽、高度、与主体公式及下标注释的间距，使视觉效果对齐 Typora / KaTeX 标准样式。
+
+### 4. 是否向上游提交 PR
+- [x] 通用 Bug 修复 / 合理增强（适合单独切分支提 PR）
+- [ ] 强个人偏好定制（仅保留在个人长期分支）
+
+### 5. 验证记录
+- 单元测试：待补充（检查 `tests/render/RenderMathGeometryTest.cpp` / `RenderMathAuditTest.cpp` 的几何与视觉回归）
+- 实际文档测试：待验证（对照 Typora 检查 `IADC1_basic.md` 中单层及嵌套 `\underbrace` 公式渲染效果）
+
+---
+
+## M-06：支持双击行内公式全选整段公式的 LaTeX 代码
+
+### 1. 需求背景 / 问题现象
+- 在 Typora 中，双击行内公式（`$...$` 或行内 `$$...$$` 中的内容）可以一次选中整段行内公式的 LaTeX 代码，便于快速复制或整段替换；而在 Muffin 中，双击仅按普通分词逻辑选中公式里的某一个局部单词/符号，无法像 Typora 一样一键全选整段行内公式内容。
+
+### 2. 涉及模块与文件
+- `src/editor/EditorView.cpp`（`EditorView::mouseDoubleClickEvent`，第 1209–1275 行）
+- `src/projection/InlineProjection.cpp`（行内节点与显示偏移/源码偏移的双向映射）
+- `src/document/MarkdownNode.h`（`InlineType::InlineMath` 范围信息）
+
+### 3. 设计与修改方案
+- 在 `EditorView::mouseDoubleClickEvent` 中，命中 `HitTestResult::Zone::Text` 或 `TableCell` 时，先检测当前 `hit.textOffset` / `hit.sourceOffset` 是否落在某个 `InlineType::InlineMath` 节点内部。
+- 若处于行内公式内部（无论点击触发的是渲染态还是源码展开态），优先将选区直接设为该行内公式的完整 LaTeX 内容范围（不包含外层 `$` / `$$` 定界符，与 Typora 行为一致），并确保拖拽扩选与后续按键覆盖/复制行为正常。
+
+### 4. 是否向上游提交 PR
+- [x] 通用 Bug 修复 / 合理增强（适合单独切分支提 PR）
+- [ ] 强个人偏好定制（仅保留在个人长期分支）
+
+### 5. 验证记录
+- 单元测试：待补充（测试正文、列表、表格单元格中双击 `$...$` 与行内 `$$...$$` 的选区范围）
+- 实际文档测试：待验证
+
+---
+
+## M-07：修复文档末尾标题下方空白处插入代码块/数学块时错误拆分标题的 Bug
+
+### 1. 需求背景 / 问题现象
+- 在文档最末尾的二级标题（如 `IADC1_basic.md` 最后一行 `## Idle Tone Issue`）下方空白处用鼠标点击，然后按 `Ctrl+Shift+M`（插入数学块）或 `Ctrl+Shift+K`（插入代码块），编辑器没有在标题下方新起一块，而是把原标题拆裂为：上方孤立的 `##` 段落 + 中间空块 + 下方 `Idle Tone Issue` 二级标题。
+
+### 2. 涉及模块与文件
+- `src/editor/EditorView.cpp`（鼠标点击文档末尾空白区域的 `hitTest` 光标落点逻辑）
+- `src/commands/ParagraphController.cpp`（`insertCodeBlockWithSplit` 第 796–835 行，以及数学块插入的同类拆分逻辑）
+- `src/app/CommandDeclarations.cpp`（`Ctrl+Shift+M` / `Ctrl+Shift+K` 命令分发）
+
+### 3. 设计与修改方案
+- **两层根因联合排查与修复**：
+  1. **命中测试与末尾点击**：当鼠标点击文档最后一个块下方的空白区域时，光标落点应落在最后一块的**末尾**（或自动创建/定位到末尾空行），而不是落到最后一行标题内容的偏移 `0`（即 `## ` 之后、`Idle Tone Issue` 之前）。
+  2. **标题首部拆分保护**：在 `ParagraphController::insertCodeBlockWithSplit` 及对应数学块插入函数中，当光标位于标题块首部（`contentOffset == 0`）或末尾（`contentOffset == contentText.size()`）时，不应在无内容的一侧留下孤立的 `headingPrefix`（如裸 `## `），而应干净地在标题前或标题后插入新块。
+
+### 4. 是否向上游提交 PR
+- [x] 通用 Bug 修复 / 合理增强（适合单独切分支提 PR）
+- [ ] 强个人偏好定制（仅保留在个人长期分支）
+
+### 5. 验证记录
+- 单元测试：待补充（覆盖文档以无尾随换行的 `## Heading` 结尾时，点击下方空白及在标题首/尾执行 `Ctrl+Shift+K` / `Ctrl+Shift+M`）
+- 实际文档测试：待验证（在 `IADC1_basic.md` 末尾 `## Idle Tone Issue` 下方复现验证）
+
+---
+
+## M-08：支持可折叠的代码块
+
+### 1. 需求背景 / 问题现象
+- 技术笔记中常嵌入数百行的脚本代码（例如 `IADC1_basic.md` 中超过 350 行的 Python 绘图代码），浏览和编辑上下文时占据大量纵向空间，希望像部分现代编辑器一样支持对代码块进行一键折叠/展开。
+
+### 2. 涉及模块与文件
+- `src/blocks/code/CodeFenceController.h` / `src/blocks/code/CodeFenceController.cpp`
+- `src/render/BlockLayoutBuilder.cpp`、`src/render/BlockLayout.cpp`
+- `src/editor/EditorView.cpp`（代码块顶部工具栏/折叠按钮绘制与点击交互）
+- `src/app/DocumentTab.cpp`（折叠状态的会话级维护，不污染原始 `.md` 文件内容）
+
+### 3. 设计与修改方案
+- 在代码块悬浮控件/标题栏增加折叠/展开按钮，折叠时仅显示单行摘要条（如语言标签 + 行数统计，例如 `python · 350 lines`），展开后恢复完整代码块编辑。
+- 折叠状态保存在内存/视图层（按块 ID 或内容锚点映射），**不修改底层 Markdown 源码**，保持 `.md` 文件纯洁；同时支持超过指定行数时可选自动折叠，以及查找定位命中折叠代码块内部时自动展开。
+
+### 4. 是否向上游提交 PR
+- [x] 通用 Bug 修复 / 合理增强（适合单独切分支提 PR）
+- [ ] 强个人偏好定制（仅保留在个人长期分支）
+
+### 5. 验证记录
+- 单元测试：待补充（折叠/展开高度计算、光标导航跳过或展开折叠块、搜索命中自动展开）
+- 实际文档测试：待验证（使用 `IADC1_basic.md` 第 585–935 行 Python 长代码块测试）
+
+---
+
+## M-09：修复双击选中单词按 `Ctrl+B` 加粗（及同类快捷键）导致文档视口异常翻动的 Bug
+
+### 1. 需求背景 / 问题现象
+- 在长文档中双击选中某个单词后，按下 `Ctrl+B` 加粗，在格式生效的同时，文档视口会发生异常跳动/翻滚，无法稳稳停留在当前阅读位置；需要一并排查所有同类行内格式化快捷键（如 `Ctrl+I` 斜体、行内代码、删除线、高亮、下划线、行内公式等）是否存在相同问题。
+
+### 2. 涉及模块与文件
+- `src/commands/StylizeController.cpp`（`toggleBold`、`toggleItalic`、`toggleCode`、`toggleStrikethrough`、`toggleInlineMath`、`toggleUnderline`、`toggleStyle` 等）
+- `src/app/RenderEditorBackend.cpp`、`src/app/MainWindowSignalBinder.cpp`（编辑后触发 `scrollToCursorCentered` / `scrollToCursorCenteredAnimated` / `ensureCursorVisible` 的信号链）
+- `src/editor/EditorView.cpp`、`src/editor/EditorViewViewport.cpp`（局部编辑重建布局后的视口滚动位置与锚点保持逻辑）
+
+### 3. 设计与修改方案
+- 追踪 `StylizeController::toggleStyle` 触发文档变更后的完整回调链路，定位视口跳动的直接原因（重点检查：局部重排是否触发了全量滚动条重置、懒加载未构建块高度估算偏移未做视口锚点补偿、或是非打字机模式下错误触发了居中滚动/`ensureCursorVisible` 误判光标越界）。
+- 统一在行内样式切换与同类的本地块内编辑路径中保持当前视觉锚点稳定：只要光标/选区原本位于当前视口内，执行 `Ctrl+B` 等格式快捷键后页面不得产生明显跳动；同步排查所有 `StylizeController` 快捷键并统一修复。
+
+### 4. 是否向上游提交 PR
+- [x] 通用 Bug 修复 / 合理增强（适合单独切分支提 PR）
+- [ ] 强个人偏好定制（仅保留在个人长期分支）
+
+### 5. 验证记录
+- 单元测试：待补充（在长文档中段位置验证 `toggleBold` / `toggleItalic` / `toggleCode` / `toggleStrikethrough` / `toggleUnderline` 前后 `verticalScrollBar()->value()` 保持稳定）
+- 实际文档测试：待验证（在 `IADC1_basic.md` 中后段双击选词执行各类格式快捷键验证视口是否静止不动）
+
+---
+
+## M-10：增强 `Ctrl+F` 查找栏（全文档高亮所有匹配项 + 一键切换替换模式，对齐 Typora）
+
+### 1. 需求背景 / 问题现象
+- 使用 `Ctrl+F` 启动查找功能并输入关键词后：
+  1. **缺少全局匹配高亮**：当前只能通过点击“上一个 / 下一个”按钮选中单个当前命中项，无法在整篇文档中将所有查找到的匹配内容以浅黄色背景高亮显示（无法一眼看清所有出现位置）；
+  2. **查找界面无法直接切换进入替换**：当前 `Ctrl+F` 唤出的查找栏仅显示查找行，界面上没有展开/切换至“替换”功能的入口按钮（必须另行记忆替换快捷键或从菜单进入），而 Typora 中在 `Ctrl+F` 查找栏即可直接切换展开替换栏。
+
+### 2. 涉及模块与文件
+- `src/editor/FindBarWidget.h` / `src/editor/FindBarWidget.cpp`（已有 `replaceRow_` 与 `setReplaceVisible(bool)`，需增加展开/折叠替换行的切换按钮及对应交互）
+- `src/app/MainWindowFind.cpp`（`showMatch`、`performFind`、`hideFindBar`，当前仅选中 `results.selectedMatch`，未向视图下发全部匹配范围列表）
+- `src/editor/DocumentSearch.h` / `src/editor/DocumentSearch.cpp`（`SearchResults` 匹配集合与大文档异步搜索/取消机制）
+- `src/editor/EditorView.cpp`、`src/render/BlockLayout.cpp`、`src/render/InlineLayout.cpp`（渲染视图中绘制所有匹配项的浅黄色高亮背景，并与当前激活匹配项区分高亮色）
+- `src/editor/SourceEditorWidget.cpp` / `src/editor/VirtualSourceEdit.cpp`（源码模式同步支持全匹配项浅黄色高亮）
+
+### 3. 设计与修改方案
+- **全文档匹配项浅黄色高亮**：
+  - 在查找执行后，将匹配结果区间列表（或按当前视口可见块范围惰性投影/二分查找命中区间，避免超长文档一次性构建全量高亮导致卡顿）传递给 `EditorView`（以及源码视图 `SourceEditorWidget`）。
+  - 在绘制层对所有匹配项绘制浅黄色背景（例如柔和的浅黄半透明底色，并兼顾深色主题配色），当前选中的匹配项使用更醒目的高亮/选区色加以区分；关闭查找栏（`hideFindBar`）或清空搜索词时立即清除高亮。
+  - 注意与 `InlineProjection` 双向偏移映射配合，正确处理行内格式、代码块、表格单元格与数学块中的匹配位置。
+- **`Ctrl+F` 查找栏内置替换切换入口**：
+  - 复用 `FindBarWidget` 中已实现的 `replaceRow_` 和 `setReplaceVisible(bool)`，在查找栏左侧或右侧增加一个“展开/收起替换”切换按钮（含 tooltip 与 i18n 翻译），点击后在当前 `Ctrl+F` 面板内直接展开/收起替换输入行与“替换 / 全部替换”按钮，展开时自动聚焦或保留当前搜索词。
+
+### 4. 是否向上游提交 PR
+- [x] 通用 Bug 修复 / 合理增强（适合单独切分支提 PR）
+- [ ] 强个人偏好定制（仅保留在个人长期分支）
+
+### 5. 验证记录
+- 单元测试：待补充（测试查找高亮列表更新与清除、视口内多块匹配渲染、点击替换切换按钮展开/收起 `replaceRow_`）
+- 实际文档测试：待验证（在 10,000+ 字长文档中用 `Ctrl+F` 搜索高频词，验证浅黄色全局高亮流畅度、滚动无卡顿以及一键切换替换功能）
 
 ---
 
