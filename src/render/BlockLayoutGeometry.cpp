@@ -316,8 +316,104 @@ QVector<QRectF> BlockLayout::selectionRectsSelfForOffsets(qsizetype startOffset,
   return rects;
 }
 
+QVector<QRectF> BlockLayout::sourceRangeRects(qsizetype sourceStart, qsizetype sourceEnd,
+                                              const RenderTheme& theme) const {
+  QVector<QRectF> rects;
+  if (sourceEnd <= sourceStart) {
+    return rects;
+  }
+  switch (type_) {
+  case BlockType::Paragraph:
+  case BlockType::Heading:
+  case BlockType::ListItem: {
+    if (!inlineLayout_ || contentSourceStart_ < 0) {
+      return rects;
+    }
+    const qsizetype localStart = sourceStart - contentSourceStart_;
+    const qsizetype localEnd = sourceEnd - contentSourceStart_;
+    if (localEnd <= 0) {
+      return rects;
+    }
+    const QPointF origin = inlineTextOrigin();
+    for (QRectF rect : inlineLayout_->selectionRectsForSourceOffsets(qMax<qsizetype>(0, localStart), localEnd)) {
+      rect.translate(origin);
+      rects.push_back(rect.adjusted(-1.0, 0.0, 1.0, 0.0));
+    }
+    return rects;
+  }
+  case BlockType::CodeFence:
+  case BlockType::FrontMatter: {
+    if (type_ == BlockType::CodeFence && (codeCollapsed_ || isMermaidRendered())) {
+      return rects;
+    }
+    if (contentSourceStart_ < 0) {
+      return rects;
+    }
+    const qsizetype localStart = qBound<qsizetype>(0, sourceStart - contentSourceStart_, literal_.size());
+    const qsizetype localEnd = qBound<qsizetype>(0, sourceEnd - contentSourceStart_, literal_.size());
+    if (localEnd <= localStart) {
+      return rects;
+    }
+    return literalSelectionRects(localStart, localEnd, theme);
+  }
+  case BlockType::MathBlock:
+  case BlockType::HtmlBlock: {
+    if (!literalEditing_ || contentSourceStart_ < 0) {
+      return rects;
+    }
+    const qsizetype localStart = qBound<qsizetype>(0, sourceStart - contentSourceStart_, literal_.size());
+    const qsizetype localEnd = qBound<qsizetype>(0, sourceEnd - contentSourceStart_, literal_.size());
+    if (localEnd <= localStart) {
+      return rects;
+    }
+    return literalSelectionRects(localStart, localEnd, theme);
+  }
+  case BlockType::Table: {
+    for (const TableRowLayout& row : tableRows_) {
+      for (const TableCellLayout& cell : row.cells) {
+        if (cell.contentSourceStart < 0 || cell.contentSourceEnd <= cell.contentSourceStart) {
+          continue;
+        }
+        if (sourceEnd <= cell.contentSourceStart || sourceStart >= cell.contentSourceEnd) {
+          continue;
+        }
+        const qsizetype localStart = qMax<qsizetype>(0, sourceStart - cell.contentSourceStart);
+        const qsizetype localEnd = qMin<qsizetype>(cell.contentSourceEnd - cell.contentSourceStart,
+                                                   sourceEnd - cell.contentSourceStart);
+        if (localEnd <= localStart) {
+          continue;
+        }
+        const QPointF origin = cell.textOrigin();
+        for (QRectF rect : cell.text.selectionRectsForSourceOffsets(localStart, localEnd)) {
+          rect.translate(origin);
+          rects.push_back(rect.adjusted(-1.0, 0.0, 1.0, 0.0));
+        }
+      }
+    }
+    return rects;
+  }
+  case BlockType::LinkDefinition:
+  case BlockType::FootnoteDefinition: {
+    if (contentSourceStart_ < 0) {
+      return rects;
+    }
+    const qsizetype localStart = qMax<qsizetype>(0, sourceStart - contentSourceStart_);
+    const qsizetype localEnd = qMax<qsizetype>(0, sourceEnd - contentSourceStart_);
+    if (localEnd <= localStart) {
+      return rects;
+    }
+    return definitionSelectionRects(localStart, localEnd, theme);
+  }
+  default:
+    return rects;
+  }
+}
+
 QVector<QRectF> BlockLayout::literalSelectionRects(qsizetype startOffset, qsizetype endOffset,
                                                    const RenderTheme& theme) const {
+  if (type_ == BlockType::CodeFence && codeCollapsed_) {
+    return {};
+  }
   const QRectF contentRect = literalContentRect(theme);
   const auto& layout = literalTextLayout(theme);
   QVector<QRectF> rects = layout.selectionRects(startOffset, endOffset);
@@ -382,6 +478,16 @@ HitTestResult BlockLayout::hitSelf(QPointF documentPos, const RenderTheme& theme
     break;
   case BlockType::FrontMatter:
   case BlockType::CodeFence: {
+    if (type_ == BlockType::CodeFence && !isMermaidRendered()) {
+      const QRectF foldRect = codeFoldToggleRect(theme);
+      if (codeCollapsed_ || (!foldRect.isEmpty() && foldRect.contains(documentPos))) {
+        result.zone = HitTestResult::Zone::Code;
+        result.codeFoldToggleHit = true;
+        result.textOffset = 0;
+        result.cursorRect = QRectF(rect_.left(), rect_.top(), 1.0, rect_.height());
+        return result;
+      }
+    }
     const QRectF contentRect = literalContentRect(theme);
     const bool wrap = literalTextLayout(theme).wraps();
     const bool scrollable = type_ == BlockType::CodeFence && !wrap && codeMaxLineWidth_ > contentRect.width() + 0.5;

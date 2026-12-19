@@ -19,7 +19,7 @@ CodeCopyButton::CodeCopyButton(QWidget* viewport) : QToolButton(viewport) {
 
 void CodeCopyButton::showFor(NodeId block, const QRect& bounds, const QRect& languageEditor, const RenderTheme& theme) {
   QRect target(QPoint(), size());
-  target.moveTopRight(bounds.topRight() + QPoint(-8, 6));
+  target.moveTopRight(bounds.topRight() + QPoint(-36, 6));
   if (target.intersects(languageEditor))
     target.moveRight(languageEditor.left() - 6);
   if (!bounds.contains(target)) {

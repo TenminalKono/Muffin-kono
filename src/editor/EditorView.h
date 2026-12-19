@@ -1,5 +1,6 @@
 #pragma once
 
+#include "editor/DocumentSearch.h"
 #include "editor/InputMethodState.h"
 #include "editor/SelectionAutoScroll.h"
 
@@ -15,6 +16,7 @@
 
 #include <QAbstractScrollArea>
 #include <QElapsedTimer>
+#include <QPair>
 #include <QPoint>
 #include <QPointer>
 #include <QPixmap>
@@ -88,6 +90,11 @@ public:
   void setCursorPosition(CursorPosition position);
   void setSelectionRange(SelectionRange selection);
   void setEditingHtmlBlock(NodeId id, CursorPosition cursor = {});
+  void setSearchHighlights(const QVector<SearchMatch>& matches, const SearchMatch& activeMatch = {});
+  void clearSearchHighlights();
+  void toggleCodeBlockCollapsed(NodeId blockId);
+  void setCodeBlockCollapsed(NodeId blockId, bool collapsed);
+  bool isCodeBlockCollapsed(NodeId blockId) const;
   // Per-code-fence horizontal scroll state (owned by EditorController). EditorView mutates the
   // offset on Shift+wheel / scrollbar drag and passes it down to paint/hit-test.
   void setCodeFenceScroll(CodeFenceScrollController* controller);
@@ -264,6 +271,8 @@ private:
   struct ViewportAnchor {
     bool valid = false;
     NodeId nodeId;
+    qsizetype sourceOffset = -1;
+    qsizetype slotIndex = -1;
     qreal screenOffset = 0.0; // slotTop minus the unrounded logical scroll position
     NodeId childId;
     qreal childScreenOffset = 0.0;
@@ -335,6 +344,7 @@ private:
   // between, so selection changes must additionally invalidate this region.
   QRectF selectionOverlayDocumentRect(const SelectionRange& selection) const;
   void paintCurrentTableCell(QPainter& painter) const;
+  void paintSearchHighlights(QPainter& painter, const QVector<const BlockLayout*>& visibleBlocks) const;
   void paintSelection(QPainter& painter) const;
   // Map a code fence's document-space selection rects into viewport space. Scrollable fences
   // (wrap off + overflow) paint their text translated by -offset, so the highlight must shift by
@@ -380,12 +390,16 @@ private:
   void applySelectionRange(SelectionRange selection);
   // Stores a selection and does what follows a caret or selection change.
   void adoptSelection(SelectionRange selection, bool hitIsFresh = false);
+  bool autoExpandCollapsedCodeBlocks(const SelectionRange& selection);
   void updateDragSelection(QPointF viewportPos);
   void finishSelectionDrag();
   void resetSelectionDrag();
   void updateMouseCursor(QPointF viewportPos);
   void ensureScrollAnimation();
   void stopScrollAnimation();
+  void startSmoothWheelScroll(qreal deltaPx);
+  void stepSmoothWheelScroll();
+  void stopWheelScrollAnimation();
   // Horizontal scrollbar for scrollable code fences (wrap off + an overflowing line).
   bool scrollCodeFenceHorizontally(QWheelEvent* event, bool horizontal);
   void dragCodeFenceScrollBarTo(NodeId blockId, QPointF viewportPos);
@@ -444,7 +458,13 @@ private:
   bool focusMode_ = false;
   bool editingLocked_ = false; // 锁定编辑: no caret, no inline popups, no text input
   QPropertyAnimation* scrollAnimation_ = nullptr;
+  QTimer* wheelScrollTimer_ = nullptr;
+  QElapsedTimer wheelScrollClock_;
+  qreal wheelScrollRemaining_ = 0.0;
   NodeId editingHtmlBlockId_;
+  QSet<NodeId> collapsedCodeBlocks_;
+  QVector<QPair<qsizetype, qsizetype>> searchMatches_;
+  QPair<qsizetype, qsizetype> activeSearchMatch_{-1, -1};
   // Per-block coalesce of the per-keystroke double-refresh (immediate selection refresh + deferred
   // BrushQueue edit refresh both rebuild the same block). A block is skipped only if it was last
   // built with the CURRENT selection AND the CURRENT document revision — so a genuinely different

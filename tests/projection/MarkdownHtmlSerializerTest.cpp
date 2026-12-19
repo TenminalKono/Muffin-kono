@@ -187,7 +187,9 @@ void testHighlight() {
           QStringLiteral("highlight renders as <mark> when enabled"));
 }
 void testHighlightDefaultOff() {
-  const QString out = serialize(QStringLiteral("==x==")); // enableHighlight defaults false
+  muffin::ParseOptions opts;
+  opts.enableHighlight = false;
+  const QString out = serialize(QStringLiteral("==x=="), opts);
   require(out.contains(QStringLiteral("==x==")), QStringLiteral("highlight stays literal when disabled"));
   require(!out.contains(QStringLiteral("<mark>")), QStringLiteral("no <mark> when disabled"));
 }
@@ -397,12 +399,16 @@ void testEmoji() {
 // --- serializeSource wiring (QSettings -> ParseOptions) ---
 void testSerializeSourceReadsSettings() {
   QSettings s;
-  s.setValue(QStringLiteral("markdown/highlight"), true);
-  s.setValue(QStringLiteral("markdown/renderEmoji"), false);
-  const QString out = muffin::MarkdownHtmlSerializer::serializeSource(QStringLiteral("==x== :smile:"));
-  require(out.contains(QStringLiteral("<mark>x</mark>")), QStringLiteral("serializeSource honors markdown/highlight"));
-  require(out.contains(QStringLiteral(":smile:")), QStringLiteral("serializeSource honors markdown/renderEmoji=off"));
   s.setValue(QStringLiteral("markdown/highlight"), false);
+  s.setValue(QStringLiteral("markdown/renderEmoji"), false);
+  const QString outOff = muffin::MarkdownHtmlSerializer::serializeSource(QStringLiteral("==x== :smile:"));
+  require(outOff.contains(QStringLiteral("==x==")), QStringLiteral("serializeSource honors markdown/highlight=off"));
+  require(!outOff.contains(QStringLiteral("<mark>")), QStringLiteral("no <mark> when markdown/highlight=off"));
+  require(outOff.contains(QStringLiteral(":smile:")), QStringLiteral("serializeSource honors markdown/renderEmoji=off"));
+  s.setValue(QStringLiteral("markdown/highlight"), true);
+  const QString outOn = muffin::MarkdownHtmlSerializer::serializeSource(QStringLiteral("==x== :smile:"));
+  require(outOn.contains(QStringLiteral("<mark>x</mark>")), QStringLiteral("serializeSource honors markdown/highlight"));
+  s.remove(QStringLiteral("markdown/highlight"));
   s.setValue(QStringLiteral("markdown/renderEmoji"), true);
 }
 

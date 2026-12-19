@@ -87,7 +87,8 @@ void testHighlightNestedFormatting() {
 
 void testHighlightDisabledStaysLiteral() {
   CmarkGfmParser parser;
-  ParseOptions options; // enableHighlight defaults false
+  ParseOptions options;
+  options.enableHighlight = false;
   ParseResult result = parser.parseDocument(QStringLiteral("a ==key== b"), options);
   require(countInline(*result.root, InlineType::Highlight) == 0,
           "with enableHighlight=false the markers must stay literal");

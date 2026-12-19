@@ -48,6 +48,7 @@ public:
     InlineLayout text;
     LayoutBox box;
     qsizetype contentSourceStart = -1;
+    qsizetype contentSourceEnd = -1;
     TableAlignment alignment = TableAlignment::None;
     bool header = false;
     bool alternate = false;
@@ -229,6 +230,13 @@ public:
   // scrollbar thumb ratio). Set by the builder; 0 means unmeasured / not scrollable.
   void setCodeMaxLineWidth(qreal width);
   qreal codeMaxLineWidth() const;
+  void setCodeCollapsed(bool collapsed);
+  bool isCodeCollapsed() const;
+  void setCodeCollapsedSummary(QString summary);
+  QString codeCollapsedSummary() const;
+  // Document-space rect of the fold/unfold toggle button on a fenced code block.
+  // When collapsed, covers the entire compact summary bar so clicking anywhere expands it.
+  QRectF codeFoldToggleRect(const RenderTheme& theme) const;
   // Height of the horizontal scrollbar strip drawn at the bottom of a scrollable code fence.
   static qreal scrollBarStripHeight(const RenderTheme& theme);
 
@@ -316,6 +324,9 @@ public:
                         const QSet<QString>* openSequenceMenus = nullptr) const;
   QVector<QRectF> selectionRects(const SelectionRange& selection, const RenderTheme& theme) const;
   QVector<QRectF> selectionRectsForOffsets(qsizetype startOffset, qsizetype endOffset, const RenderTheme& theme) const;
+  // Document-space highlight rects for an arbitrary document source byte span [sourceStart, sourceEnd).
+  // Used by Ctrl+F search-match highlighting across paragraphs, headings, lists, tables, code, and definitions.
+  QVector<QRectF> sourceRangeRects(qsizetype sourceStart, qsizetype sourceEnd, const RenderTheme& theme) const;
   // Selection rects for THIS block's own content within [startOffset, endOffset] only — does NOT
   // descend into children. Use this (not the recursive selectionRectsForOffsets) when painting a
   // pre-flattened block list (e.g. the result of blocksBetween): that list already contains every
@@ -382,6 +393,9 @@ private:
   QRectF mathPreviewContentRect(const RenderTheme& theme) const;
   void paintCodeFence(QPainter& painter, const RenderTheme& theme, QRectF viewRect,
                       const CodeFenceScrollController* scroll, BlockPaintState state) const;
+  void paintCollapsedCodeFence(QPainter& painter, const RenderTheme& theme, QRectF viewRect,
+                               BlockPaintState state) const;
+  void paintCodeFoldToggle(QPainter& painter, const RenderTheme& theme, QRectF toggleViewRect) const;
   void paintLiteralSource(QPainter& painter, const RenderTheme& theme, QRectF contentRect,
                           const QVector<CodeHighlightSpan>& spans) const;
   void paintCodeLineNumbers(QPainter& painter, const RenderTheme& theme, const QRectF& codeRect) const;
@@ -416,6 +430,8 @@ private:
   bool htmlContainer_ = false;
   qreal lineNumberGutterWidth_ = 0.0;
   qreal codeMaxLineWidth_ = 0.0;
+  bool codeCollapsed_ = false;
+  QString codeCollapsedSummary_;
   int headingLevel_ = 0;
   QString headingBeforeText_;
   QString listMarker_;

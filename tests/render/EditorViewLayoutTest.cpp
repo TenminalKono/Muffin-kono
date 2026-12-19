@@ -1,6 +1,8 @@
 #include "EditorViewTestUtils.h"
 
+#include <QElapsedTimer>
 #include <QScrollBar>
+#include <QThread>
 #include <QWheelEvent>
 
 using namespace muffin;
@@ -533,11 +535,28 @@ void testEditorViewWheelNotchScrollsLinesOfText() {
     QApplication::sendEvent(view.viewport(), &wheel);
   };
 
+  const auto waitForWheelSettle = [bar](int expected) {
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < 800) {
+      QApplication::processEvents(QEventLoop::AllEvents, 10);
+      if (bar->value() == expected) {
+        break;
+      }
+      QThread::msleep(5);
+    }
+  };
+
   require(lines > 0, "the platform must report a positive number of lines per wheel notch");
   const int step = bar->singleStep();
   wheelDownOneNotch();
+  require(bar->value() > 0 && bar->value() < lines * step,
+          QStringLiteral("discrete wheel scroll should interpolate smoothly rather than jumping in one step: value=%1 target=%2")
+              .arg(bar->value())
+              .arg(lines * step));
+  waitForWheelSettle(lines * step);
   require(bar->value() == lines * step,
-          QStringLiteral("one wheel notch must scroll %1 lines of text: value=%2 singleStep=%3")
+          QStringLiteral("one wheel notch must settle at %1 lines of text: value=%2 singleStep=%3")
               .arg(lines)
               .arg(bar->value())
               .arg(step));
@@ -546,6 +565,7 @@ void testEditorViewWheelNotchScrollsLinesOfText() {
   view.resize(600, 2400);
   QApplication::processEvents();
   wheelDownOneNotch();
+  waitForWheelSettle(lines * step);
   require(bar->value() == lines * step,
           QStringLiteral("a taller window must not scroll further per wheel notch: value=%1 expected=%2")
               .arg(bar->value())
@@ -562,6 +582,7 @@ void testEditorViewWheelNotchScrollsLinesOfText() {
                                 .arg(step)
                                 .arg(largeStep));
   wheelDownOneNotch();
+  waitForWheelSettle(lines * largeStep);
   require(bar->value() == lines * largeStep,
           QStringLiteral("one wheel notch must follow the larger text: value=%1 expected=%2")
               .arg(bar->value())

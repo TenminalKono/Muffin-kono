@@ -38,7 +38,7 @@ void CodeLanguageEditor::update(const CursorPosition& cursor, const HitTestResul
   }
 
   const BlockLayout* block = layout->blockIfPromoted(cursor.blockId);
-  if (!block || block->type() != BlockType::CodeFence) {
+  if (!block || block->type() != BlockType::CodeFence || block->isCodeCollapsed()) {
     forceHide();
     return;
   }

@@ -44,6 +44,14 @@ QColor selectionOverlayColor(const RenderTheme& theme) {
   return color;
 }
 
+QColor searchHighlightColor(const RenderTheme& theme, bool active) {
+  const bool dark = theme.backgroundColor().lightness() < 128;
+  if (dark) {
+    return active ? QColor(245, 175, 50, 130) : QColor(245, 200, 66, 78);
+  }
+  return active ? QColor(255, 190, 60, 185) : QColor(255, 232, 102, 140);
+}
+
 struct PerfTimer : diag::ScopedPerfProbe {
   explicit PerfTimer(const char* label) : diag::ScopedPerfProbe(label, viewPerf()) {}
 };
@@ -239,6 +247,7 @@ void EditorView::paintDocument(QPainter& painter, const QRegion& dirtyRegion) {
       cssPaintTimer_->start();
   } else
     cssPaintTimer_->stop();
+  paintSearchHighlights(painter, blocks);
   paintSelection(painter);
   paintCurrentTableCell(painter);
   paintHtmlHoverOverlay(painter);
@@ -246,6 +255,70 @@ void EditorView::paintDocument(QPainter& painter, const QRegion& dirtyRegion) {
   paintInsertionCursor(painter);
   paintHeadingBadge(painter);
   paintBlockHandle(painter);
+}
+
+void EditorView::paintSearchHighlights(QPainter& painter, const QVector<const BlockLayout*>& visibleBlocks) const {
+  if (!document_ || !layout_ || (searchMatches_.isEmpty() && activeSearchMatch_.first < 0)) {
+    return;
+  }
+
+  const QColor matchColor = searchHighlightColor(theme_, false);
+  const QColor activeColor = searchHighlightColor(theme_, true);
+
+  painter.save();
+  painter.setPen(Qt::NoPen);
+
+  auto paintBlock = [&](auto&& self, const BlockLayout* block) -> void {
+    if (!block) {
+      return;
+    }
+    if (const MarkdownNode* node = document_->node(block->nodeId())) {
+      const SourceRange range = node->sourceRange();
+      if (range.byteEnd > range.byteStart) {
+        bool paintedActive = false;
+        auto it = std::lower_bound(searchMatches_.cbegin(), searchMatches_.cend(), range.byteStart,
+                                   [](const QPair<qsizetype, qsizetype>& m, qsizetype start) {
+                                     return m.second <= start;
+                                   });
+        for (; it != searchMatches_.cend() && it->first < range.byteEnd; ++it) {
+          const qsizetype mStart = qMax(it->first, range.byteStart);
+          const qsizetype mEnd = qMin(it->second, range.byteEnd);
+          if (mEnd <= mStart) {
+            continue;
+          }
+          const bool isActive = (*it == activeSearchMatch_);
+          if (isActive) {
+            paintedActive = true;
+          }
+          const QVector<QRectF> rects = block->sourceRangeRects(mStart, mEnd, theme_);
+          if (!rects.isEmpty()) {
+            painter.setBrush(isActive ? activeColor : matchColor);
+            paintSelectionRectsForBlock(painter, block, rects);
+          }
+        }
+        if (!paintedActive && activeSearchMatch_.first >= 0 && activeSearchMatch_.second > range.byteStart &&
+            activeSearchMatch_.first < range.byteEnd) {
+          const qsizetype mStart = qMax(activeSearchMatch_.first, range.byteStart);
+          const qsizetype mEnd = qMin(activeSearchMatch_.second, range.byteEnd);
+          if (mEnd > mStart) {
+            const QVector<QRectF> rects = block->sourceRangeRects(mStart, mEnd, theme_);
+            if (!rects.isEmpty()) {
+              painter.setBrush(activeColor);
+              paintSelectionRectsForBlock(painter, block, rects);
+            }
+          }
+        }
+      }
+    }
+    for (const auto& child : block->children()) {
+      self(self, child.get());
+    }
+  };
+
+  for (const BlockLayout* block : visibleBlocks) {
+    paintBlock(paintBlock, block);
+  }
+  painter.restore();
 }
 
 void EditorView::paintSelection(QPainter& painter) const {
@@ -478,6 +551,14 @@ void EditorView::paintInsertionCursor(QPainter& painter) const {
   if (!cursorVisible_ || !cursorHit_.isValid()) {
     lastPaintedCaretDocumentRect_ = {};
     return;
+  }
+  if (layout_) {
+    if (const BlockLayout* caretBlock = layout_->blockIfPromoted(cursorHit_.blockId)) {
+      if (caretBlock->isCodeCollapsed()) {
+        lastPaintedCaretDocumentRect_ = {};
+        return;
+      }
+    }
   }
 
   // effectiveCursorRect subtracts a scrollable code fence's horizontal offset, so the caret lands on

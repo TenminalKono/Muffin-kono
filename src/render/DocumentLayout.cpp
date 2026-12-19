@@ -627,6 +627,11 @@ void DocumentLayout::setCodeFenceScroll(CodeFenceScrollController* controller) {
   codeFenceScroll_ = controller;
 }
 
+void DocumentLayout::setCollapsedCodeBlocks(const QSet<NodeId>* ids) {
+  collapsedCodeBlocks_ = ids;
+  builder_.setCollapsedCodeBlocks(ids);
+}
+
 void DocumentLayout::setMermaidRenderCache(mermaid::editor::MermaidRenderCache* cache) {
   mermaidCache_ = cache;
 }
@@ -2116,6 +2121,7 @@ void DocumentLayout::configureBuilder(SelectionRange selection, bool reuseFormat
   builder_.setDocumentPath(documentPath_);
   builder_.setImageResources(&imageResources_);
   builder_.setCodeFenceScroll(codeFenceScroll_);
+  builder_.setCollapsedCodeBlocks(collapsedCodeBlocks_);
   builder_.setMermaidRenderCache(mermaidCache_);
   builder_.setMermaidSyncMode(mermaidSyncMode_);
   builder_.setHeadingCounterText(&headingCounterText_);

@@ -147,7 +147,121 @@ static int set_cell_index(cmark_node *node, int i) {
   return 1;
 }
 
-static cmark_strbuf *unescape_pipes(cmark_mem *mem, unsigned char *string, bufsize_t len)
+static int parser_has_math_extension(cmark_parser *parser) {
+  cmark_llist *tmp;
+  if (!parser) {
+    return 0;
+  }
+  for (tmp = parser->inline_syntax_extensions; tmp; tmp = tmp->next) {
+    cmark_syntax_extension *ext = (cmark_syntax_extension *)tmp->data;
+    if (ext && ext->name &&
+        (strcmp(ext->name, "math") == 0 || strcmp(ext->name, "math-relaxed") == 0)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+static int find_inline_math_end(const unsigned char *s, bufsize_t len, bufsize_t start) {
+  bufsize_t delim = 0;
+  bufsize_t content_start;
+  bufsize_t i;
+  int saw_pipe = 0;
+  int has_nonspace = 0;
+
+  if (start >= len || s[start] != '$') {
+    return -1;
+  }
+  if (start > 0 && s[start - 1] == '$') {
+    return -1;
+  }
+  while (start + delim < len && s[start + delim] == '$') {
+    delim++;
+  }
+  if (delim == 0 || delim > 2) {
+    return -1;
+  }
+  content_start = start + delim;
+  if (content_start >= len || s[content_start] == '\r' || s[content_start] == '\n') {
+    return -1;
+  }
+
+  for (i = content_start; i < len; ++i) {
+    unsigned char ch = s[i];
+    if (ch == '\r' || ch == '\n') {
+      return -1;
+    }
+    if (ch == '\\' && i + 1 < len && s[i + 1] != '\r' && s[i + 1] != '\n') {
+      has_nonspace = 1;
+      ++i;
+      continue;
+    }
+    if (ch == '|') {
+      saw_pipe = 1;
+      has_nonspace = 1;
+      continue;
+    }
+    if (ch == '$') {
+      bufsize_t close_len = 0;
+      while (i + close_len < len && s[i + close_len] == '$') {
+        close_len++;
+      }
+      if (close_len != delim) {
+        has_nonspace = 1;
+        i += close_len - 1;
+        continue;
+      }
+      if (i == content_start || !has_nonspace) {
+        i += close_len - 1;
+        continue;
+      }
+      /* When a single-$ span crosses a pipe, guard against currency like `| $250 | $80 |`. */
+      if (delim == 1 && saw_pipe) {
+        unsigned char first = s[content_start];
+        unsigned char last = s[i - 1];
+        if (first == ' ' || first == '\t' || last == ' ' || last == '\t' ||
+            (i + 1 < len && s[i + 1] >= '0' && s[i + 1] <= '9')) {
+          i += close_len - 1;
+          continue;
+        }
+      }
+      return (int)(i + delim);
+    }
+    if (ch != ' ' && ch != '\t') {
+      has_nonspace = 1;
+    }
+  }
+  return -1;
+}
+
+static bufsize_t scan_table_cell_math_aware(const unsigned char *s, bufsize_t len, bufsize_t offset, int math_enabled) {
+  bufsize_t i;
+  if (!math_enabled) {
+    return scan_table_cell(s, len, offset);
+  }
+  i = offset;
+  while (i < len) {
+    unsigned char ch = s[i];
+    if (ch == '\r' || ch == '\n' || ch == '|') {
+      break;
+    }
+    if (ch == '\\' && i + 1 < len && s[i + 1] != '\r' && s[i + 1] != '\n') {
+      i += 2;
+      continue;
+    }
+    if (ch == '$' && (i == offset || s[i - 1] != '$')) {
+      int math_end = find_inline_math_end(s, len, i);
+      if (math_end > (int)i) {
+        i = (bufsize_t)math_end;
+        continue;
+      }
+    }
+    ++i;
+  }
+  return i - offset;
+}
+
+static cmark_strbuf *unescape_pipes(cmark_mem *mem, unsigned char *string, bufsize_t len, int preserve_math_pipes)
 {
   cmark_strbuf *res = (cmark_strbuf *)mem->calloc(1, sizeof(cmark_strbuf));
   bufsize_t r, w;
@@ -157,6 +271,16 @@ static cmark_strbuf *unescape_pipes(cmark_mem *mem, unsigned char *string, bufsi
   cmark_strbuf_putc(res, '\0');
 
   for (r = 0, w = 0; r < len; ++r) {
+    if (preserve_math_pipes && res->ptr[r] == '$' && (r == 0 || res->ptr[r - 1] != '$')) {
+      int math_end = find_inline_math_end(res->ptr, len, r);
+      if (math_end > (int)r) {
+        while (r < (bufsize_t)math_end) {
+          res->ptr[w++] = res->ptr[r++];
+        }
+        --r;
+        continue;
+      }
+    }
     if (res->ptr[r] == '\\' && res->ptr[r + 1] == '|')
       r++;
 
@@ -210,13 +334,15 @@ static table_row *row_from_string(cmark_syntax_extension *self,
   row->n_columns = 0;
   row->cells = NULL;
 
+  const int math_enabled = parser_has_math_extension(parser);
+
   // Scan past the (optional) leading pipe.
   offset = scan_table_cell_end(string, len, 0);
 
   // Parse the cells of the row. Stop if we reach the end of the input, or if we
   // cannot detect any more cells.
   while (offset < len && expect_more_cells) {
-    cell_matched = scan_table_cell(string, len, offset);
+    cell_matched = scan_table_cell_math_aware(string, len, offset, math_enabled);
     pipe_matched = scan_table_cell_end(string, len, offset + cell_matched);
 
     if (cell_matched || pipe_matched) {
@@ -224,7 +350,7 @@ static table_row *row_from_string(cmark_syntax_extension *self,
       // content and cell_matched, or (2) we found an empty cell followed by a
       // pipe.
       cmark_strbuf *cell_buf = unescape_pipes(parser->mem, string + offset,
-          cell_matched);
+          cell_matched, math_enabled);
       cmark_strbuf_trim(cell_buf);
 
       node_cell *cell = append_row_cell(parser->mem, row);
@@ -333,11 +459,11 @@ static cmark_node *try_opening_table_header(cmark_syntax_extension *self,
   uint16_t i;
 
   if (parent_container->flags & CMARK_NODE__TABLE_VISITED) {
-    return parent_container;
+    return NULL;
   }
 
   if (!scan_table_start(input, len, cmark_parser_get_first_nonspace(parser))) {
-    return parent_container;
+    return NULL;
   }
 
   // Since scan_table_start was successful, we must have a delimiter row.
@@ -346,7 +472,7 @@ static cmark_node *try_opening_table_header(cmark_syntax_extension *self,
     len - cmark_parser_get_first_nonspace(parser));
   // assert may be optimized out, don't rely on it for security boundaries
   if (!delimiter_row) {
-      return parent_container;
+      return NULL;
   }
 
   assert(delimiter_row);
@@ -364,7 +490,7 @@ static cmark_node *try_opening_table_header(cmark_syntax_extension *self,
     free_table_row(parser->mem, header_row);
     cmark_arena_pop();
     parent_container->flags |= CMARK_NODE__TABLE_VISITED;
-    return parent_container;
+    return NULL;
   }
 
   if (cmark_arena_pop()) {
@@ -377,14 +503,14 @@ static cmark_node *try_opening_table_header(cmark_syntax_extension *self,
     if (!delimiter_row || !header_row || header_row->n_columns != delimiter_row->n_columns) {
         free_table_row(parser->mem, delimiter_row);
         free_table_row(parser->mem, header_row);
-        return parent_container;
+        return NULL;
     }
   }
 
   if (!cmark_node_set_type(parent_container, CMARK_NODE_TABLE)) {
     free_table_row(parser->mem, header_row);
     free_table_row(parser->mem, delimiter_row);
-    return parent_container;
+    return NULL;
   }
 
   if (header_row->paragraph_offset) {

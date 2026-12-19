@@ -237,13 +237,15 @@ void muffin::DocumentTab::ensureRenderViewCurrent() {
     return;
   const QScopedValueRollback<bool> guard(synchronizing_, true);
   const bool preview = viewMode_ == DocumentViewMode::Split;
-  // Full parses retire all node pointers. The last presented frame carries a
-  // source anchor that remains safe to resolve against the replacement AST.
-  const auto position = preview ? (renderView->isLayoutPending() ? renderView->viewportPosition()
-                                                                 : renderView->lastPresentedViewportPosition())
-                                : ViewportPosition{};
+  // Full parses retire all node pointers. Preserve a source-based reading anchor
+  // in both Split preview and Rendered editing modes so edits that fall back to a
+  // full reparse do not jump the viewport.
+  const auto position = preview
+                            ? (renderView->isLayoutPending() ? renderView->viewportPosition()
+                                                             : renderView->lastPresentedViewportPosition())
+                            : renderView->viewportPosition();
   renderView->setDocument(session.document(), session.filePath(), std::exchange(renderViewBatchDirty, false));
-  if (preview)
+  if (preview || position.sourceOffset >= 0)
     renderView->restoreViewportPosition(position, editorController.cursorForSourceOffset(position.sourceOffset));
 }
 

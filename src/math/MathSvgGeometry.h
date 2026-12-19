@@ -5,6 +5,8 @@
 #include <QRectF>
 #include <QString>
 
+class QPainter;
+
 namespace muffin::math {
 
 class MathSvgGeometry {
@@ -12,6 +14,8 @@ public:
   static bool hasPath(const QString& name);
   static QString path(const QString& name);
   static QPainterPath painterPath(const QString& name, QRectF target);
+  static void paintSlicedPath(QPainter& painter, const QString& name, qreal viewBoxWidth, qreal viewBoxHeight,
+                              QRectF target, QRectF clipRect, Qt::Alignment horizontalAlign);
   static QPainterPath painterPathFromSvgPath(const QString& svgPath, QRectF viewBox, QRectF target,
                                              Qt::AspectRatioMode aspectRatioMode = Qt::IgnoreAspectRatio);
   // Identity parse of SVG path data (no viewBox/target mapping) for callers

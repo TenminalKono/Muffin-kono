@@ -13,16 +13,16 @@
 
 | 编号 | 标题 | 类型 | 状态 | 建议处理方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **M-01** | 修复紧跟段落后的 `$$` 块级数学公式无法渲染的 Bug | Bug 修复 | 待实施 | 本地修复 + 建议向上游提交 PR |
-| **M-02** | `==高亮==` 语法默认开启评估 | 配置 / 默认值 | 待决定 | 可先在设置页开启；如需源码默认开启再改 |
-| **M-03** | 修复表格内含绝对值/范数公式渲染错乱并优化表格样式（对齐 Typora） | Bug 修复 / 渲染优化 | 待实施 | 通用 Bug 修复，建议提 PR |
-| **M-04** | 修复鼠标滚轮翻页呈“一段一段”卡顿跳动的问题（平滑滚动） | 体验优化 | 待实施 | 通用体验优化，可考虑提 PR |
-| **M-05** | 优化 LaTeX `\underbrace`（及 `\overbrace`）花括号渲染样式以对齐 Typora | 数学渲染优化 | 待实施 | 通用渲染优化，建议提 PR |
-| **M-06** | 支持双击行内公式全选整段公式的 LaTeX 代码（对齐 Typora） | 编辑交互增强 | 待实施 | 通用交互增强，可考虑提 PR |
-| **M-07** | 修复文档末尾标题下方空白处插入代码块/数学块时错误拆分标题的 Bug | Bug 修复 | 待实施 | 通用 Bug 修复，建议提 PR |
-| **M-08** | 支持可折叠的代码块 | 新功能 | 规划中 | 通用功能，可视实现复杂度决定是否提 PR |
-| **M-09** | 修复双击选中单词按 `Ctrl+B` 加粗（及同类行内格式快捷键）导致视口异常翻动的 Bug | Bug 修复 | 待实施 | 通用 Bug 修复，建议提 PR |
-| **M-10** | 增强 `Ctrl+F` 查找栏：全文档浅黄色高亮所有匹配项，并支持一键展开替换栏（对齐 Typora） | 体验增强 | 待实施 | 通用体验增强，建议提 PR |
+| **M-01** | 修复紧跟段落后的 `$$` 块级数学公式无法渲染的 Bug | Bug 修复 | 已实现（待云端编译验证） | 本地修复 + 建议向上游提交 PR |
+| **M-02** | `==高亮==` 语法默认开启 | 配置 / 默认值 | 已实现（待云端编译验证） | 源码默认开启，用户仍可在设置页关闭 |
+| **M-03** | 修复表格内含绝对值/范数公式渲染错乱并优化表格样式（对齐 Typora） | Bug 修复 / 渲染优化 | 已实现（待云端编译验证） | 通用 Bug 修复，建议提 PR |
+| **M-04** | 修复鼠标滚轮翻页呈“一段一段”卡顿跳动的问题（平滑滚动） | 体验优化 | 已实现（待云端编译验证） | 通用体验优化，可考虑提 PR |
+| **M-05** | 优化 LaTeX `\underbrace`（及 `\overbrace`）花括号渲染样式以对齐 Typora | 数学渲染优化 | 已实现（待云端编译验证） | 通用渲染优化，建议提 PR |
+| **M-06** | 支持双击行内公式全选整段公式的 LaTeX 代码（对齐 Typora） | 编辑交互增强 | 已实现（待云端编译验证） | 通用交互增强，可考虑提 PR |
+| **M-07** | 修复文档末尾标题下方空白处插入代码块/数学块时错误拆分标题的 Bug | Bug 修复 | 已实现（待云端编译验证） | 通用 Bug 修复，建议提 PR |
+| **M-08** | 支持可折叠的代码块 | 新功能 | 已实现（待云端编译验证） | 通用功能，可视实现复杂度决定是否提 PR |
+| **M-09** | 修复双击选中单词按 `Ctrl+B` 加粗（及同类行内格式快捷键）导致视口异常翻动的 Bug | Bug 修复 | 已实现（待云端编译验证） | 通用 Bug 修复，建议提 PR |
+| **M-10** | 增强 `Ctrl+F` 查找栏：全文档浅黄色高亮所有匹配项，并支持一键展开替换栏（对齐 Typora） | 体验增强 | 已实现（待云端编译验证） | 通用体验增强，建议提 PR |
 
 ---
 
@@ -88,20 +88,11 @@ $$
   - **优点**：从根本上解决 `table` 扩展阻断所有后续块级扩展打断段落的问题。
   - **注意点**：需确认是否影响 `table` 扩展原有回归测试（如 `CMARK_NODE__TABLE_VISITED` 标记逻辑及所有 `ctest` 用例）。
 
-### 4. 验证计划
+### 4. 实施与验证记录
 
-1. 在 `tests/parser/ParserMathCodeTest.cpp` 中新增单元测试：
-   - 普通文本段落紧接 `$$` 多行公式块（无空行），验证解析为 `BlockType::MathBlock`；
-   - 图片段落（`![alt](img.png)`）紧接 `$$` 多行公式块（无空行），验证解析为 `BlockType::MathBlock`；
-   - 列表项内段落紧接 `$$` 公式块，验证解析正确；
-   - 同时开启 `enableTable = true` 与 `enableMath = true`，验证 GFM 表格解析与上述公式块均不回归。
-2. 运行全量测试与实文档验证：
-   ```powershell
-   cmake --build --preset conan-release
-   ctest --preset conan-release --output-on-failure
-   cmake --build --preset conan-release --target dist
-   ```
-3. 使用 `.\build\dist\Muffin.exe` 打开长文档（如 `IADC1_basic.md`）确认所有公式块、表格、图片与高亮渲染正常。
+- **已实施**：采用底层根因修复方案，将 `third_party/cmark-gfm/extensions/table.c` 中 `try_opening_table_header()` 的 6 处失败分支返回值由 `parent_container` 改为 `NULL`（仅在成功将节点类型转为 `CMARK_NODE_TABLE` 后返回 `parent_container`），彻底消除 `table` 扩展提前中断 `blocks.c` 扩展链的问题。
+- **单元测试**：已在 `tests/parser/ParserMathCodeTest.cpp` 新增 `testMathBlockAfterParagraphWithoutBlankLine()`，覆盖普通文本行与图片行紧接 `$$` 块级公式的场景（待 GitHub Actions 运行 CTest 验证）。
+- **实际文档测试**：待下载云端编译产物后用 `IADC1_basic.md` 实测验证。
 
 ---
 
@@ -116,10 +107,14 @@ Muffin 已完整实现 `==高亮==` 渲染与 HTML 导出，但默认关闭：
 
 上游在 `MARKDOWN-TODO.md`（P0 第 3 项）中也已记录“评估是否默认开启高亮”。
 
-### 2. 处理方案
+### 2. 实施与验证记录
 
-- **零代码改动（推荐）**：直接在 Muffin 的 **偏好设置 → Markdown → 扩展语法** 中勾选 **高亮 (`==key==`)** 即可永久生效。
-- **若需源码层默认开启**：将上述 3 处默认值改为 `true`（注意先检查现有单元测试是否断言 `enableHighlight` 默认为 `false`）。
+- **已实施**：已在源码层将 4 处默认值全部改为 `true`：
+  - `src/parser/MarkdownParser.h`（`ParseOptions::enableHighlight = true`）
+  - `src/app/MarkdownSettings.cpp`（`markdown/highlight` 默认值 `true`）
+  - `src/app/PrefsMarkdownPage.cpp`（偏好设置复选框默认 `true`）
+  - `src/projection/MarkdownHtmlSerializer.cpp`（HTML 导出读取 `markdown/highlight` 默认 `true`）
+- **单元测试**：已同步更新 `tests/document/HighlightParseTest.cpp` 与 `tests/projection/MarkdownHtmlSerializerTest.cpp`（显式测试开关 `false` / `true` 两种状态）。
 
 ---
 
@@ -146,8 +141,13 @@ Muffin 已完整实现 `==高亮==` 渲染与 HTML 导出，但默认关闭：
 - [ ] 强个人偏好定制（仅保留在个人长期分支）
 
 ### 5. 验证记录
-- 单元测试：待补充（在 `tests/parser/ParserMathCodeTest.cpp` 或表格测试中覆盖含 `$|x|$` 与 `$\|x\|$` 的 GFM 表格）
-- 实际文档测试：待验证（对照 Typora 检查 `IADC1_basic.md` 第 192–197 行表格的每一行与公式渲染）
+- **已实施**：
+  - `third_party/cmark-gfm/extensions/table.c`：新增行内数学边界感知（`parser_has_math_extension`、`find_inline_math_end` 含货币 `$250 | $80` 守卫、`scan_table_cell_math_aware`、`unescape_pipes(..., preserve_math_pipes)`），保护公式内 `|` 与 `\|`。
+  - `src/parser/CmarkGfmParser.cpp`：修复 `escapeAwareFind` 对字面反斜杠（如 `\dfrac`、`\|`）的匹配，并让 `tableRowFieldRanges` / `annotateTableCellSourceRanges` 感知行内公式边界。
+  - `src/parser/MarkdownSerializer.cpp`：更新 `escapeTableCell`，不再对已闭合 `$...$` / `$$...$$` 内部的 `|` 误转义。
+  - `src/render/BlockLayoutBuilder.cpp`：重写 `tableColumnWidths` 列宽估算（`tableCellIntrinsicLineWidth` 使用 `mathRenderer_` 真实测量公式宽度，并将最小列宽下限从 `23%` 调整为按列数自适应）。
+- 单元测试：已在 `tests/parser/ParserMathCodeTest.cpp` 新增 `testTableInlineMathWithPipesAndNorms()`（待云端 CTest 验证）。
+- 实际文档测试：待云端编译后对照 Typora 检查 `IADC1_basic.md` 第 192–197 行表格。
 
 ---
 
@@ -169,8 +169,9 @@ Muffin 已完整实现 `==高亮==` 渲染与 HTML 导出，但默认关闭：
 - [ ] 强个人偏好定制（仅保留在个人长期分支）
 
 ### 5. 验证记录
-- 单元测试：待补充
-- 实际文档测试：待验证（在 10,000+ 字长文档中用普通鼠标滚轮与触控板分别测试连续滚动流畅度）
+- **已实施**：在 `src/editor/EditorView.h` / `EditorView.cpp` / `EditorViewViewport.cpp` 中为离散鼠标滚轮加入基于剩余位移的指数缓动平滑滚动（16ms `Qt::PreciseTimer`、`kTauMs = 42.0`、零延迟首帧步进，精确收敛到 `wheelLines * singleStep`），并与触控板 `pixelDelta`、惯性滚动、`Ctrl+滚轮` 缩放及代码块横向滚动互不干扰，与 `ScopedViewportPin` 锚点校正完全兼容。
+- 单元测试：已更新 `tests/render/EditorViewLayoutTest.cpp` 的 `testEditorViewWheelNotchScrollsLinesOfText()`，校验离散滚轮首步平滑插值及最终精确收敛。
+- 实际文档测试：待云端编译后在 10,000+ 字长文档中实测。
 
 ---
 
@@ -193,8 +194,12 @@ Muffin 已完整实现 `==高亮==` 渲染与 HTML 导出，但默认关闭：
 - [ ] 强个人偏好定制（仅保留在个人长期分支）
 
 ### 5. 验证记录
-- 单元测试：待补充（检查 `tests/render/RenderMathGeometryTest.cpp` / `RenderMathAuditTest.cpp` 的几何与视觉回归）
-- 实际文档测试：待验证（对照 Typora 检查 `IADC1_basic.md` 中单层及嵌套 `\underbrace` 公式渲染效果）
+- **已实施**：
+  - `src/math/MathSvgGeometry.h/.cpp`：扩展路径加载正则以支持 `doubleBrushStroke(...)`（`leftbracketover/under` 等），新增线程安全路径缓存 `cachedParsedPath` 与等比裁剪绘制 `paintSlicedPath(...)`。
+  - `src/math/MathBuilder.cpp`：将 `makeBraceGlyph` 高度对齐 KaTeX 精确数值（`0.548em` / `0.440em` / `0.410em`）。
+  - `src/math/MathRenderNode.cpp`：替换原有上下颠倒且拉伸变形的贝塞尔细线，改用 KaTeX 原生三段式（`leftbrace`/`midbrace`/`rightbrace` 与 `*under`）及两段式方括号填充矢量路径绘制。
+- 单元测试：待云端 CTest 运行现有数学渲染几何测试验证。
+- 实际文档测试：待云端编译后对照 Typora 检查 `IADC1_basic.md` 中单层及嵌套 `\underbrace` 公式。
 
 ---
 
@@ -217,8 +222,10 @@ Muffin 已完整实现 `==高亮==` 渲染与 HTML 导出，但默认关闭：
 - [ ] 强个人偏好定制（仅保留在个人长期分支）
 
 ### 5. 验证记录
-- 单元测试：待补充（测试正文、列表、表格单元格中双击 `$...$` 与行内 `$$...$$` 的选区范围）
-- 实际文档测试：待验证
+- **已实施**：
+  - `src/render/InlineLayout.h/.cpp`：新增 `InlineMathRange`、`inlineMathRangeAtLocalPos()` 与 `inlineMathRangeAtSourceOffset()`，同时支持渲染态 `MathAtom` 与展开态 `OpenMarker`/`Text`/`CloseMarker`，并正确转换布局/投影偏移。
+  - `src/editor/EditorView.cpp`：在 `mouseDoubleClickEvent()` 中同时覆盖普通文本块与表格单元格，双击行内公式直接选中完整 LaTeX 主体并保持公式处于展开编辑态。
+- 实际文档测试：待云端编译后在正文、列表、表格单元格中实测双击 `$...$` 与 `$$...$$`。
 
 ---
 
@@ -242,8 +249,11 @@ Muffin 已完整实现 `==高亮==` 渲染与 HTML 导出，但默认关闭：
 - [ ] 强个人偏好定制（仅保留在个人长期分支）
 
 ### 5. 验证记录
-- 单元测试：待补充（覆盖文档以无尾随换行的 `## Heading` 结尾时，点击下方空白及在标题首/尾执行 `Ctrl+Shift+K` / `Ctrl+Shift+M`）
-- 实际文档测试：待验证（在 `IADC1_basic.md` 末尾 `## Idle Tone Issue` 下方复现验证）
+- **已实施**：在 `src/commands/ParagraphController.cpp` 中：
+  - `toggleCodeBlock()` 与 `toggleFormulaBlock()` 优先检查 `cursor.afterBlock`，命中末尾虚拟光标时直接调用 `insertBlockAfterNode()` 追加新块；
+  - `resolveBlockContext()` 为 `sourceOffset < 0` 补充回退定位；
+  - `insertCodeBlockWithSplit()` 与 `insertFormulaBlockWithSplit()` 对标题首部（`contentOffset == 0`）与末尾（`contentOffset == contentText.size()`）进行保护，避免产生孤立 `## `。
+- 实际文档测试：待云端编译后在 `IADC1_basic.md` 末尾 `## Idle Tone Issue` 下方实测 `Ctrl+Shift+K` 与 `Ctrl+Shift+M`。
 
 ---
 
@@ -267,8 +277,10 @@ Muffin 已完整实现 `==高亮==` 渲染与 HTML 导出，但默认关闭：
 - [ ] 强个人偏好定制（仅保留在个人长期分支）
 
 ### 5. 验证记录
-- 单元测试：待补充（折叠/展开高度计算、光标导航跳过或展开折叠块、搜索命中自动展开）
-- 实际文档测试：待验证（使用 `IADC1_basic.md` 第 585–935 行 Python 长代码块测试）
+- **已实施**：
+  - `src/editor/CursorPosition.h`、`src/render/BlockLayout.h/.cpp`、`BlockLayoutGeometry.cpp`、`BlockHeightEstimator.h/.cpp`、`BlockLayoutBuilder.h/.cpp`、`DocumentLayout.h/.cpp`：为普通围栏代码块新增右上角折叠按钮（`▾`）与折叠摘要条（`▸ lang · N line(s)`），折叠态跳过语法高亮与排版以节省大代码块开销，且完全不改动 `.md` 源码。
+  - `src/editor/CodeCopyButton.cpp`、`CodeLanguageEditor.cpp`、`EditorView.h/.cpp`、`EditorViewPaint.cpp`：调整复制按钮位置避免遮挡折叠按钮，视图层维护 `collapsedCodeBlocks_` 状态，支持点击展开/折叠，以及搜索/选区落入折叠块内部时自动展开。
+- 实际文档测试：待云端编译后使用 `IADC1_basic.md` 中 350+ 行 Python 代码块实测。
 
 ---
 
@@ -291,8 +303,12 @@ Muffin 已完整实现 `==高亮==` 渲染与 HTML 导出，但默认关闭：
 - [ ] 强个人偏好定制（仅保留在个人长期分支）
 
 ### 5. 验证记录
-- 单元测试：待补充（在长文档中段位置验证 `toggleBold` / `toggleItalic` / `toggleCode` / `toggleStrikethrough` / `toggleUnderline` 前后 `verticalScrollBar()->value()` 保持稳定）
-- 实际文档测试：待验证（在 `IADC1_basic.md` 中后段双击选词执行各类格式快捷键验证视口是否静止不动）
+- **已实施**：
+  - `src/commands/StylizeController.cpp`：`applyStyleDelta()` 自动补充祖先容器（`List`/`ListItem`/`BlockQuote`/`Table`/`TableRow`）的 `LocalEditNodeHint`，防止嵌套块行内格式化导致顶层 `NodeId` 重生。
+  - `src/editor/EditorView.h`、`EditorViewViewport.cpp`：为 `ViewportAnchor` 增加 `sourceOffset` 与 `slotIndex` 回退，即使 `NodeId` 变化也能保持视口锚点稳定。
+  - `src/editor/EditorView.cpp`：`refreshBlocksInternal()` 仅在 `BlockUpdateReason::Content` 时执行 `ensureCursorVisible()`，避免选区刷新阶段抢先滚动。
+  - `src/app/DocumentTab.cpp`：`ensureRenderViewCurrent()` 在渲染模式下也保留并恢复 `ViewportPosition`，防止全量重解析引发视口跳动。
+- 实际文档测试：待云端编译后在 `IADC1_basic.md` 中后段双击选词测试 `Ctrl+B` / `Ctrl+I` / 行内代码等全部行内快捷键。
 
 ---
 
@@ -323,8 +339,12 @@ Muffin 已完整实现 `==高亮==` 渲染与 HTML 导出，但默认关闭：
 - [ ] 强个人偏好定制（仅保留在个人长期分支）
 
 ### 5. 验证记录
-- 单元测试：待补充（测试查找高亮列表更新与清除、视口内多块匹配渲染、点击替换切换按钮展开/收起 `replaceRow_`）
-- 实际文档测试：待验证（在 10,000+ 字长文档中用 `Ctrl+F` 搜索高频词，验证浅黄色全局高亮流畅度、滚动无卡顿以及一键切换替换功能）
+- **已实施**：
+  - `src/editor/FindBarWidget.h/.cpp`：在查找栏左侧新增 `replaceToggleButton_`（`▸`/`▾`）一键展开/收起替换行，新增 `findQueryChanged()` 信号并支持在未定位激活项时显示 `0/N` 总匹配数。
+  - `src/document/SourceRangeUtil.h`、`src/editor/BlockEditContext.cpp`、`src/render/BlockLayout.h/.cpp`、`BlockLayoutGeometry.cpp`、`BlockLayoutBuilder.cpp`：新增 `BlockLayout::sourceRangeRects()`，覆盖段落、标题、列表、表格单元格、代码块、编辑态数学/HTML块与定义块。
+  - `src/editor/EditorView.h/.cpp`、`EditorViewPaint.cpp`、`VirtualSourceEdit.h/.cpp`、`SourceEditorWidget.h/.cpp`：在渲染视图与源码视图均实现按可见块二分定位并绘制浅黄色全匹配高亮（当前激活项使用更深的琥珀高亮色，同时适配浅/深色主题）。
+  - `src/app/MainWindow.h`、`MainWindowFind.cpp`、`MainWindowSignalBinder.cpp`：实现输入关键词实时异步全文档高亮（`refreshFindHighlights`），在关闭查找栏、清空搜索词、正则错误或文档修改时即时清除过期高亮。
+- 实际文档测试：待云端编译后在 10,000+ 字长文档中用 `Ctrl+F` 实测全局高亮、流畅滚动及一键展开替换。
 
 ---
 

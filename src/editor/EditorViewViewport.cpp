@@ -17,6 +17,7 @@
 #include <QPair>
 #include <QPropertyAnimation>
 #include <QScrollBar>
+#include <QTimer>
 #include <QWheelEvent>
 
 #include <algorithm>
@@ -70,6 +71,7 @@ void EditorView::scrollToNode(NodeId id) {
     return;
   }
   viewportScrollRemainder_ = 0.0;
+  stopScrollAnimation();
   layout_->ensureBuilt(idx, idx, theme_);
   const qreal targetTop = layout_->slotTop(idx);
   QScrollBar* scrollBar = verticalScrollBar();
@@ -258,8 +260,10 @@ void EditorView::ensureCursorVisible() {
   // A mouse click on a visible line must leave it under the pointer. Apply the comfort
   // margin only after the caret actually leaves the viewport, as with code-fence scrolling.
   if (cursor.top() < top) {
+    stopWheelScrollAnimation();
     bar->setValue(qRound(cursor.top() - margin));
   } else if (cursor.bottom() > bottom) {
+    stopWheelScrollAnimation();
     bar->setValue(qRound(cursor.bottom() + margin - viewport()->height()));
   }
 }
@@ -320,6 +324,103 @@ void EditorView::ensureScrollAnimation() {
 void EditorView::stopScrollAnimation() {
   if (scrollAnimation_ && scrollAnimation_->state() == QAbstractAnimation::Running) {
     scrollAnimation_->stop();
+  }
+  stopWheelScrollAnimation();
+}
+
+void EditorView::stopWheelScrollAnimation() {
+  wheelScrollRemaining_ = 0.0;
+  if (wheelScrollTimer_ && wheelScrollTimer_->isActive()) {
+    wheelScrollTimer_->stop();
+  }
+}
+
+void EditorView::startSmoothWheelScroll(qreal deltaPx) {
+  QScrollBar* bar = verticalScrollBar();
+  if (!bar || qFuzzyIsNull(deltaPx)) {
+    return;
+  }
+  if (wheelScrollRemaining_ != 0.0 && (wheelScrollRemaining_ * deltaPx) < 0.0) {
+    wheelScrollRemaining_ = 0.0;
+  }
+  wheelScrollRemaining_ += deltaPx;
+  const qreal minRemaining = static_cast<qreal>(bar->minimum() - bar->value());
+  const qreal maxRemaining = static_cast<qreal>(bar->maximum() - bar->value());
+  wheelScrollRemaining_ = qBound(minRemaining, wheelScrollRemaining_, maxRemaining);
+  if (qAbs(wheelScrollRemaining_) < 0.5) {
+    stopWheelScrollAnimation();
+    return;
+  }
+  if (!wheelScrollTimer_) {
+    wheelScrollTimer_ = new QTimer(this);
+    wheelScrollTimer_->setTimerType(Qt::PreciseTimer);
+    wheelScrollTimer_->setInterval(16);
+    connect(wheelScrollTimer_, &QTimer::timeout, this, &EditorView::stepSmoothWheelScroll);
+  }
+  if (!wheelScrollTimer_->isActive()) {
+    wheelScrollClock_.start();
+    wheelScrollTimer_->start();
+    // Apply an immediate first frame step (16 ms equivalent) for zero-latency feel.
+    constexpr qreal kTauMs = 42.0;
+    const qreal factor = 1.0 - std::exp(-16.0 / kTauMs);
+    qreal delta = wheelScrollRemaining_ * factor;
+    if (qAbs(wheelScrollRemaining_) <= 1.25) {
+      delta = wheelScrollRemaining_;
+    } else if (qAbs(delta) < 1.0) {
+      delta = wheelScrollRemaining_ > 0.0 ? 1.0 : -1.0;
+    }
+    const int step = (qAbs(wheelScrollRemaining_) <= 1.25)
+                         ? qRound(wheelScrollRemaining_)
+                         : static_cast<int>(delta > 0.0 ? std::floor(delta) : std::ceil(delta));
+    if (step != 0) {
+      const int prev = bar->value();
+      bar->setValue(qBound(bar->minimum(), prev + step, bar->maximum()));
+      const int applied = bar->value() - prev;
+      if (applied == 0) {
+        stopWheelScrollAnimation();
+        return;
+      }
+      wheelScrollRemaining_ -= static_cast<qreal>(applied);
+      if (qAbs(wheelScrollRemaining_) < 0.5) {
+        stopWheelScrollAnimation();
+      }
+    }
+  }
+}
+
+void EditorView::stepSmoothWheelScroll() {
+  QScrollBar* bar = verticalScrollBar();
+  if (!bar || qAbs(wheelScrollRemaining_) < 0.5) {
+    stopWheelScrollAnimation();
+    return;
+  }
+  constexpr qreal kTauMs = 42.0;
+  const qreal dt = qBound<qreal>(4.0, static_cast<qreal>(wheelScrollClock_.restart()), 50.0);
+  const qreal factor = 1.0 - std::exp(-dt / kTauMs);
+  qreal delta = wheelScrollRemaining_ * factor;
+  int step = 0;
+  if (qAbs(wheelScrollRemaining_) <= 1.25) {
+    step = qRound(wheelScrollRemaining_);
+  } else {
+    if (qAbs(delta) < 1.0) {
+      delta = wheelScrollRemaining_ > 0.0 ? 1.0 : -1.0;
+    }
+    step = static_cast<int>(delta > 0.0 ? std::floor(delta) : std::ceil(delta));
+  }
+  if (step == 0) {
+    stopWheelScrollAnimation();
+    return;
+  }
+  const int prev = bar->value();
+  bar->setValue(qBound(bar->minimum(), prev + step, bar->maximum()));
+  const int applied = bar->value() - prev;
+  if (applied == 0) {
+    stopWheelScrollAnimation();
+    return;
+  }
+  wheelScrollRemaining_ -= static_cast<qreal>(applied);
+  if (qAbs(wheelScrollRemaining_) < 0.5) {
+    stopWheelScrollAnimation();
   }
 }
 
@@ -531,7 +632,13 @@ EditorView::ViewportAnchor EditorView::captureViewportAnchor(NodeId preferNode) 
     return anchor;
   }
   anchor.valid = true;
-  anchor.nodeId = layout_->slotNodeId(slot); // node id survives re-parse / reorder / full rebuild
+  anchor.nodeId = layout_->slotNodeId(slot);
+  anchor.slotIndex = slot;
+  if (document_) {
+    if (const MarkdownNode* node = document_->node(anchor.nodeId)) {
+      anchor.sourceOffset = node->sourceRange().byteStart;
+    }
+  }
   anchor.screenOffset = layout_->slotTop(slot) - scrollY();
   if (preferNode.isValid() && preferNode != anchor.nodeId) {
     if (const auto* child = layout_->blockIfPromoted(preferNode)) {
@@ -552,7 +659,15 @@ bool EditorView::restoreViewportAnchor(const ViewportAnchor& anchor) {
   if (child) {
     logicalScroll = child->rect().top() - anchor.childScreenOffset;
   } else {
-    const qsizetype slot = layout_->topLevelIndexFor(anchor.nodeId);
+    qsizetype slot = layout_->topLevelIndexFor(anchor.nodeId);
+    if (slot < 0 && document_ && anchor.sourceOffset >= 0) {
+      if (const MarkdownNode* fallback = document_->topLevelBlockAtOffset(anchor.sourceOffset)) {
+        slot = layout_->topLevelIndexFor(fallback->id());
+      }
+    }
+    if (slot < 0 && anchor.slotIndex >= 0 && layout_->slotCount() > 0) {
+      slot = qBound<qsizetype>(0, anchor.slotIndex, layout_->slotCount() - 1);
+    }
     if (slot < 0) {
       viewportScrollRemainder_ = 0.0;
       return false; // block removed by the change — leave cursor-follow to decide

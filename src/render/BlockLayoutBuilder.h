@@ -16,6 +16,7 @@
 
 #include <QHash>
 #include <QPair>
+#include <QSet>
 #include <QStringView>
 #include "render/TextLayout.h"
 #include <memory>
@@ -44,6 +45,7 @@ public:
   // owned outside the rebuilt BlockLayouts. The builder writes the measured line width so the
   // paint path and scrollbar thumb agree on scrollability.
   void setCodeFenceScroll(CodeFenceScrollController* controller);
+  void setCollapsedCodeBlocks(const QSet<NodeId>* ids);
   // Mermaid render cache (milestone I). Non-owning; nullptr disables mermaid
   // rendering (the fence paints as plain source). syncMode = render synchronously
   // (export/print); async = the editor path (request → renderReady → refresh).
@@ -203,6 +205,7 @@ private:
   bool showLineNumbers_ = false;
   bool renderEmoji_ = true;
   CodeFenceScrollController* codeFenceScroll_ = nullptr;
+  const QSet<NodeId>* collapsedCodeBlocks_ = nullptr;
   mermaid::editor::MermaidRenderCache* mermaidCache_ = nullptr;
   bool mermaidSyncMode_ = false;
   bool renderDiagrams_ = true;

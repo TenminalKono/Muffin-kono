@@ -6,6 +6,7 @@
 
 class QLineEdit;
 class QPushButton;
+class QToolButton;
 class QLabel;
 class QCheckBox;
 
@@ -22,6 +23,7 @@ public:
   bool regularExpressionEnabled() const;
   bool caseSensitiveEnabled() const;
   void setReplaceVisible(bool visible);
+  bool isReplaceVisible() const;
   void activateFind();
   void activateReplace();
   void setResultInfo(qsizetype current, qsizetype total);
@@ -30,6 +32,7 @@ public:
 
 signals:
   void searchParametersChanged();
+  void findQueryChanged();
   void findRequested(QString text, bool forward, bool regularExpression, bool caseSensitive);
   void findNextRequested();
   void findPreviousRequested();
@@ -45,7 +48,9 @@ protected:
 private:
   void setupUi();
   void retranslateUi();
+  void updateReplaceToggleVisuals();
 
+  QToolButton* replaceToggleButton_ = nullptr;
   QLineEdit* findEdit_ = nullptr;
   QLineEdit* replaceEdit_ = nullptr;
   QPushButton* prevButton_ = nullptr;

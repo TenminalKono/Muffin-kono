@@ -256,7 +256,28 @@ void muffin::MainWindow::connectSessionSignals(DocumentTab* tab) {
     return false;
   });
   connect(&tab->session, &DocumentSession::documentLocallyEdited, tab->windowConnections,
-          [tab](qsizetype, qsizetype, const QString&) { tab->editor->notifyDocumentChanged(); });
+          [tab](qsizetype, qsizetype, const QString&) {
+            tab->findCacheValid = false;
+            if (tab->renderView)
+              tab->renderView->clearSearchHighlights();
+            if (tab->editor)
+              tab->editor->clearSearchHighlights();
+            tab->editor->notifyDocumentChanged();
+          });
+  connect(&tab->session, &DocumentSession::documentTextChanged, tab->windowConnections, [tab] {
+    tab->findCacheValid = false;
+    if (tab->renderView)
+      tab->renderView->clearSearchHighlights();
+    if (tab->editor)
+      tab->editor->clearSearchHighlights();
+  });
+  connect(&tab->session, &DocumentSession::documentAboutToBeReplaced, tab->windowConnections, [tab] {
+    tab->findCacheValid = false;
+    if (tab->renderView)
+      tab->renderView->clearSearchHighlights();
+    if (tab->editor)
+      tab->editor->clearSearchHighlights();
+  });
   connect(&tab->session, &DocumentSession::filePathChanged, tab->windowConnections, [this, tab](const QString& path) {
     tab->editor->setDocumentPath(path);
     updateTabLabel(tab);
@@ -532,6 +553,11 @@ void muffin::MainWindow::connectApplicationSignals() {
 }
 
 void muffin::MainWindow::connectFindBarSignals(DocumentTab* tab) {
+  connect(tab->findBar, &FindBarWidget::findQueryChanged, tab->windowConnections, [this, tab] {
+    if (tab_ == tab) {
+      refreshFindHighlights();
+    }
+  });
   connect(tab->findBar, &FindBarWidget::findRequested, tab->windowConnections,
           [this, tab](const QString& text, bool forward, bool regex, bool sensitive) {
             if (tab_ == tab) {

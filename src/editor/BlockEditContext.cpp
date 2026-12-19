@@ -41,16 +41,6 @@ bool isDefinitionBlock(BlockType type) {
   return type == BlockType::LinkDefinition || type == BlockType::FootnoteDefinition;
 }
 
-// Byte offset of the first editable literal character: just past the opening fence/marker line.
-// For "```\nfoo\n```" that is index 4 (the 'f'); for an empty "```\n\n```" it is the blank line.
-template <typename Text> qsizetype literalContentStartOffsetOf(const Text& markdown, const MarkdownNode& node) {
-  const SourceRange range = node.sourceRange();
-  const qsizetype start = qBound<qsizetype>(0, range.byteStart, markdown.size());
-  const qsizetype newlineAt = markdown.indexOf(QLatin1Char('\n'), start);
-  const qsizetype bound = qMin<qsizetype>(markdown.size(), qMax(range.byteEnd, start));
-  return (newlineAt >= 0 && newlineAt < bound) ? newlineAt + 1 : start;
-}
-
 bool localSourceOffsetForCursor(const BlockEditContext& context, const CursorPosition& cursor,
                                 qsizetype& localSourceOffset) {
   if (cursor.text.sourceOffset >= context.contentRange.byteStart &&

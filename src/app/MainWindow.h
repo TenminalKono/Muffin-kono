@@ -408,6 +408,7 @@ private:
       const std::function<WorkspaceReplaceReport(const OpenSearchBuffers&, const SearchCancellation&)>& operation);
   void showReplaceBar();
   void hideFindBar();
+  void refreshFindHighlights();
   void performFind(const QString& text, bool forward, bool regularExpression, bool caseSensitive);
   void performFindNext();
   void performFindPrevious();

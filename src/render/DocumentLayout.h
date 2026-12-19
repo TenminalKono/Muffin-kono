@@ -13,6 +13,7 @@
 #include <QHash>
 #include <QPair>
 #include <QRectF>
+#include <QSet>
 #include <QVector>
 
 #include <memory>
@@ -109,6 +110,7 @@ public:
   // Per-code-fence horizontal scroll state; forwarded to the builder (writes longest-line width)
   // and to BlockLayout hit-test (reads the offset). Owned by EditorController.
   void setCodeFenceScroll(CodeFenceScrollController* controller);
+  void setCollapsedCodeBlocks(const QSet<NodeId>* ids);
   // Mermaid render cache (milestone I). Forwarded to the builder each pass.
   // syncMode = true for export/print (render synchronously); false for the editor.
   void setMermaidRenderCache(mermaid::editor::MermaidRenderCache* cache);
@@ -229,6 +231,7 @@ private:
   QString documentPath_;
   NodeId editingHtmlBlockId_;
   CodeFenceScrollController* codeFenceScroll_ = nullptr;
+  const QSet<NodeId>* collapsedCodeBlocks_ = nullptr;
   mermaid::editor::MermaidRenderCache* mermaidCache_ = nullptr;
   bool mermaidSyncMode_ = false;
   SelectionRange selection_;

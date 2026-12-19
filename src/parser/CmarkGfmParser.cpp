@@ -1412,14 +1412,23 @@ EscapeAwareMatch escapeAwareFind(QStringView content, QStringView needle, qsizet
     while (ni < needle.size() && ci < content.size()) {
       const QChar c = content.at(ci);
       if (c == QLatin1Char('\\') && ci + 1 < content.size()) {
-        // CommonMark backslash escape: `\` + any ASCII punctuation decodes to that punctuation char.
-        // The serialized needle carries the DECODED text, so match the escaped char against needle —
-        // covers `\|` table-cell escapes plus `\.` `\\` `\*` etc. (the old code only handled `\|`).
-        if (needle.at(ni) != content.at(ci + 1)) {
+        const QChar nextC = content.at(ci + 1);
+        if (nextC == QLatin1Char('\\') && needle.at(ni) == QLatin1Char('\\') &&
+            (ni + 1 >= needle.size() || needle.at(ni + 1) != QLatin1Char('\\'))) {
+          // CommonMark `\\` decoded to a single `\` in prose.
+          ci += 2;
+          ++ni;
+        } else if (needle.at(ni) == QLatin1Char('\\')) {
+          // Literal backslash kept verbatim (e.g., TeX commands `\dfrac`, `\|`, `\\` inside inline math).
+          ++ci;
+          ++ni;
+        } else if (needle.at(ni) == nextC) {
+          // CommonMark `\<punct>` decoded to `<punct>` (e.g., `\|` -> `|`).
+          ci += 2;
+          ++ni;
+        } else {
           break;
         }
-        ci += 2;
-        ++ni;
       } else if (c == needle.at(ni)) {
         ++ci;
         ++ni;
@@ -1524,7 +1533,74 @@ void shiftSourceRanges(MarkdownNode& node, qsizetype delta, int lineDelta) {
   }
 }
 
-QVector<TableCellFieldRange> tableRowFieldRanges(QStringView rowText, qsizetype rowStartOffset) {
+qsizetype findInlineMathEndInTableRow(QStringView rowText, qsizetype start) {
+  if (start >= rowText.size() || rowText.at(start) != QLatin1Char('$')) {
+    return -1;
+  }
+  if (start > 0 && rowText.at(start - 1) == QLatin1Char('$')) {
+    return -1;
+  }
+  qsizetype delim = 0;
+  while (start + delim < rowText.size() && rowText.at(start + delim) == QLatin1Char('$')) {
+    ++delim;
+  }
+  if (delim == 0 || delim > 2) {
+    return -1;
+  }
+  const qsizetype contentStart = start + delim;
+  if (contentStart >= rowText.size()) {
+    return -1;
+  }
+  bool sawPipe = false;
+  bool hasNonSpace = false;
+  for (qsizetype i = contentStart; i < rowText.size(); ++i) {
+    const QChar ch = rowText.at(i);
+    if (ch == QLatin1Char('\r') || ch == QLatin1Char('\n')) {
+      return -1;
+    }
+    if (ch == QLatin1Char('\\') && i + 1 < rowText.size()) {
+      hasNonSpace = true;
+      ++i;
+      continue;
+    }
+    if (ch == QLatin1Char('|')) {
+      sawPipe = true;
+      hasNonSpace = true;
+      continue;
+    }
+    if (ch == QLatin1Char('$')) {
+      qsizetype closeLen = 0;
+      while (i + closeLen < rowText.size() && rowText.at(i + closeLen) == QLatin1Char('$')) {
+        ++closeLen;
+      }
+      if (closeLen != delim) {
+        hasNonSpace = true;
+        i += closeLen - 1;
+        continue;
+      }
+      if (i == contentStart || !hasNonSpace) {
+        i += closeLen - 1;
+        continue;
+      }
+      if (delim == 1 && sawPipe) {
+        const QChar first = rowText.at(contentStart);
+        const QChar last = rowText.at(i - 1);
+        if (first == QLatin1Char(' ') || first == QLatin1Char('\t') || last == QLatin1Char(' ') ||
+            last == QLatin1Char('\t') || (i + 1 < rowText.size() && rowText.at(i + 1).isDigit())) {
+          i += closeLen - 1;
+          continue;
+        }
+      }
+      return i + delim;
+    }
+    if (ch != QLatin1Char(' ') && ch != QLatin1Char('\t')) {
+      hasNonSpace = true;
+    }
+  }
+  return -1;
+}
+
+QVector<TableCellFieldRange> tableRowFieldRanges(QStringView rowText, qsizetype rowStartOffset, bool enableMath) {
   QVector<qsizetype> separators;
   bool escaped = false;
   for (qsizetype i = 0; i < rowText.size(); ++i) {
@@ -1536,6 +1612,13 @@ QVector<TableCellFieldRange> tableRowFieldRanges(QStringView rowText, qsizetype 
     if (ch == QLatin1Char('\\')) {
       escaped = true;
       continue;
+    }
+    if (enableMath && ch == QLatin1Char('$') && (i == 0 || rowText.at(i - 1) != QLatin1Char('$'))) {
+      const qsizetype mathEnd = findInlineMathEndInTableRow(rowText, i);
+      if (mathEnd > i) {
+        i = mathEnd - 1;
+        continue;
+      }
     }
     if (ch == QLatin1Char('|')) {
       separators.push_back(rowStartOffset + i);
@@ -1569,7 +1652,8 @@ QVector<TableCellFieldRange> tableRowFieldRanges(QStringView rowText, qsizetype 
   return ranges;
 }
 
-void annotateTableCellSourceRanges(QStringView markdown, const LineStartOffsetCache& lineOffsets, MarkdownNode& node) {
+void annotateTableCellSourceRanges(QStringView markdown, const LineStartOffsetCache& lineOffsets, MarkdownNode& node,
+                                   bool enableMath) {
   if (node.type() == BlockType::TableRow) {
     const SourceRange rowRange = node.sourceRange();
     const qsizetype rowStart = lineOffsets.offsetForLineColumn(rowRange.lineStart, 1);
@@ -1578,7 +1662,7 @@ void annotateTableCellSourceRanges(QStringView markdown, const LineStartOffsetCa
       // Like cmark-gfm, recognize optional outer pipes after skipping row padding.
       // Keep cell offsets relative to the original source, including the indentation.
       const QStringView row = trimmedLine(markdown, rowStart, rowEnd);
-      const QVector<TableCellFieldRange> fields = tableRowFieldRanges(row, row.data() - markdown.data());
+      const QVector<TableCellFieldRange> fields = tableRowFieldRanges(row, row.data() - markdown.data(), enableMath);
       int column = 0;
       for (const auto& child : node.children()) {
         if (child->type() == BlockType::TableCell && column < fields.size()) {
@@ -1600,7 +1684,7 @@ void annotateTableCellSourceRanges(QStringView markdown, const LineStartOffsetCa
   }
 
   for (const auto& child : node.children()) {
-    annotateTableCellSourceRanges(markdown, lineOffsets, *child);
+    annotateTableCellSourceRanges(markdown, lineOffsets, *child, enableMath);
   }
 }
 
@@ -1817,7 +1901,7 @@ ParseResult CmarkGfmParser::parseDocumentImpl(QStringView markdown, const ParseO
   }
   {
     ParsePerfTimer t("parse.annotateTableCellRanges", metrics);
-    annotateTableCellSourceRanges(markdownToParse, lineOffsets, *result.root);
+    annotateTableCellSourceRanges(markdownToParse, lineOffsets, *result.root, options.enableMath);
   }
   // cmark turns a lone `*`/`-`/`+`/`1.` (trailing newline satisfies its bullet check) into an empty
   // list item the editor can't edit (its list-marker validation requires a space). Demote those to

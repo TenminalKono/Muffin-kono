@@ -149,6 +149,13 @@ qsizetype muffin::SourceEditorWidget::findText(QStringView text, qsizetype from)
 qsizetype muffin::SourceEditorWidget::findTextBackward(QStringView text, qsizetype from) const {
   return editor_->findTextBackward(text, from);
 }
+void muffin::SourceEditorWidget::setSearchHighlights(const QVector<SearchMatch>& matches,
+                                                     const SearchMatch& activeMatch) {
+  editor_->setSearchHighlights(matches, activeMatch);
+}
+void muffin::SourceEditorWidget::clearSearchHighlights() {
+  editor_->clearSearchHighlights();
+}
 void muffin::SourceEditorWidget::ensureCursorVisible() {
   editor_->ensureCursorVisible();
 }

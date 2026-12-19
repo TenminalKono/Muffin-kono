@@ -1,6 +1,7 @@
 #include "math/MathSvgGeometry.h"
 
 #include <QFile>
+#include <QPainter>
 #include <QPainterPath>
 #include <QRegularExpression>
 #include <QtMath>
@@ -179,12 +180,33 @@ static void loadPaths() {
     return;
   }
   const QString source = QString::fromUtf8(file.readAll());
-  static const QRegularExpression pathRe(QStringLiteral("([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*`([^`]*)`"));
+  static const QRegularExpression pathRe(
+      QStringLiteral("([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*(?:doubleBrushStroke\\s*\\(\\s*)?`([^`]*)`(?:\\s*\\))?"));
   QRegularExpressionMatchIterator it = pathRe.globalMatch(source);
   while (it.hasNext()) {
     const QRegularExpressionMatch match = it.next();
     paths().insert(match.captured(1), match.captured(2));
   }
+}
+
+static QPainterPath cachedParsedPath(const QString& name) {
+  static std::mutex cacheMutex;
+  static QHash<QString, QPainterPath> cache;
+  {
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    const auto it = cache.constFind(name);
+    if (it != cache.constEnd()) {
+      return it.value();
+    }
+  }
+  const QString source = paths().value(name);
+  if (source.isEmpty()) {
+    return {};
+  }
+  QPainterPath parsed = parseSvgPathData(source);
+  std::lock_guard<std::mutex> lock(cacheMutex);
+  cache.insert(name, parsed);
+  return parsed;
 }
 
 void MathSvgGeometry::ensureLoaded() {
@@ -205,6 +227,31 @@ QString MathSvgGeometry::path(const QString& name) {
 QPainterPath MathSvgGeometry::painterPath(const QString& name, QRectF target) {
   ensureLoaded();
   return painterPathFromSvgPath(paths().value(name), {}, target);
+}
+
+void MathSvgGeometry::paintSlicedPath(QPainter& painter, const QString& name, qreal viewBoxWidth, qreal viewBoxHeight,
+                                      QRectF target, QRectF clipRect, Qt::Alignment horizontalAlign) {
+  ensureLoaded();
+  if (viewBoxWidth <= 0.0 || viewBoxHeight <= 0.0 || target.isEmpty() || clipRect.isEmpty()) {
+    return;
+  }
+  const QPainterPath parsed = cachedParsedPath(name);
+  if (parsed.isEmpty()) {
+    return;
+  }
+  const qreal scale = target.height() / viewBoxHeight;
+  qreal tx = target.left();
+  if (horizontalAlign.testFlag(Qt::AlignHCenter)) {
+    tx = target.center().x() - (viewBoxWidth * 0.5) * scale;
+  } else if (horizontalAlign.testFlag(Qt::AlignRight)) {
+    tx = target.right() - viewBoxWidth * scale;
+  }
+  painter.save();
+  painter.setClipRect(clipRect, Qt::IntersectClip);
+  painter.translate(tx, target.top());
+  painter.scale(scale, scale);
+  painter.drawPath(parsed);
+  painter.restore();
 }
 
 QPainterPath MathSvgGeometry::painterPathFromSvgPath(const QString& svgPath, QRectF viewBox, QRectF target,

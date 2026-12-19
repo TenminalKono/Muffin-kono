@@ -210,8 +210,81 @@ std::vector<TableRowGroup> tableRowGroups(const MarkdownNode& table, const Rende
   return groups;
 }
 
-QVector<qreal> tableColumnWidths(const MarkdownNode& table, const RenderTheme& theme, qreal width,
-                                 bool breakOnSingleNewline, int columnCount, const CollapsedTableBorders* borders) {
+qreal tableCellIntrinsicLineWidth(const QVector<InlineNode>& inlines, const QFont& font, const RenderTheme& theme,
+                                  math::MathRenderer& mathRenderer, bool breakOnSingleNewline, qreal& currentLine) {
+  qreal maxWidth = 0.0;
+  const TextFontMetrics metrics(font);
+  for (const InlineNode& node : inlines) {
+    switch (node.type()) {
+    case InlineType::Text:
+    case InlineType::Code:
+    case InlineType::HtmlInline: {
+      const QString text = node.text();
+      if (text.contains(QLatin1Char('\n'))) {
+        const QStringList parts = text.split(QLatin1Char('\n'));
+        for (int i = 0; i < parts.size(); ++i) {
+          if (i > 0) {
+            maxWidth = qMax(maxWidth, currentLine);
+            currentLine = 0.0;
+          }
+          currentLine += metrics.horizontalAdvance(parts.at(i));
+        }
+      } else {
+        currentLine += metrics.horizontalAdvance(text);
+      }
+      break;
+    }
+    case InlineType::InlineMath: {
+      const bool displayMode = node.marker() == QStringLiteral("$$");
+      const auto rendered = mathRenderer.render(node.text(), theme, displayMode, 100000.0);
+      if (rendered.valid()) {
+        currentLine += rendered.size.width() + 4.0;
+      } else {
+        currentLine += metrics.horizontalAdvance(node.text());
+      }
+      break;
+    }
+    case InlineType::LineBreak:
+      maxWidth = qMax(maxWidth, currentLine);
+      currentLine = 0.0;
+      break;
+    case InlineType::SoftBreak:
+      if (breakOnSingleNewline) {
+        maxWidth = qMax(maxWidth, currentLine);
+        currentLine = 0.0;
+      } else {
+        currentLine += metrics.horizontalAdvance(QStringLiteral(" "));
+      }
+      break;
+    case InlineType::Image:
+      currentLine += metrics.horizontalAdvance(node.text());
+      break;
+    case InlineType::FootnoteReference:
+      currentLine += metrics.horizontalAdvance(node.text());
+      break;
+    case InlineType::Emphasis:
+    case InlineType::Strong:
+    case InlineType::Strikethrough:
+    case InlineType::Highlight:
+    case InlineType::Subscript:
+    case InlineType::Superscript:
+    case InlineType::Link:
+      maxWidth = qMax(
+          maxWidth, tableCellIntrinsicLineWidth(node.children(), font, theme, mathRenderer, breakOnSingleNewline,
+                                                currentLine));
+      break;
+    case InlineType::TaskMarker:
+    case InlineType::Unknown:
+    default:
+      break;
+    }
+  }
+  return qMax(maxWidth, currentLine);
+}
+
+QVector<qreal> tableColumnWidths(const MarkdownNode& table, const RenderTheme& theme, math::MathRenderer& mathRenderer,
+                                 qreal width, bool breakOnSingleNewline, int columnCount,
+                                 const CollapsedTableBorders* borders) {
   QVector<qreal> widths(columnCount);
   for (int index = 0; index < static_cast<int>(table.children().size()); ++index) {
     const auto& row = *table.children()[index];
@@ -223,12 +296,14 @@ QVector<qreal> tableColumnWidths(const MarkdownNode& table, const RenderTheme& t
       if (borders)
         borders->applyCellInsets(usedBox, index, column);
       const auto padding = LayoutBox::insets(usedBox);
-      const auto text = InlineProjection::plainTextForInlines(cell.inlines(), breakOnSingleNewline);
-      widths[column] = qMax(widths[column], maxLiteralLineWidth(text, font) + padding.left() + padding.right());
+      qreal currentLine = 0.0;
+      const qreal contentW = tableCellIntrinsicLineWidth(cell.inlines(), font, theme, mathRenderer,
+                                                         breakOnSingleNewline, currentLine);
+      widths[column] = qMax(widths[column], contentW + padding.left() + padding.right());
     }
   }
 
-  const qreal minimum = qMax<qreal>(56.0, width * 0.23);
+  const qreal minimum = qMax<qreal>(44.0, qMin<qreal>(width * 0.16, (width / qMax(1, columnCount)) * 0.55));
   for (qreal& columnWidth : widths) {
     columnWidth = qMax(columnWidth, minimum);
   }
@@ -298,6 +373,11 @@ void BlockLayoutBuilder::setDocumentPath(QString path) {
 
 void BlockLayoutBuilder::setCodeFenceScroll(CodeFenceScrollController* controller) {
   codeFenceScroll_ = controller;
+}
+
+void BlockLayoutBuilder::setCollapsedCodeBlocks(const QSet<NodeId>* ids) {
+  collapsedCodeBlocks_ = ids;
+  heightEstimator_.setCollapsedCodeBlocks(ids);
 }
 
 void BlockLayoutBuilder::setMermaidRenderCache(mermaid::editor::MermaidRenderCache* cache) {
@@ -785,6 +865,10 @@ QByteArray BlockLayoutBuilder::formattingSignature(const MarkdownNode& node, con
   if (node.type() == BlockType::Table) {
     const auto* wrapper = theme.elementStyleForNode(node, QStringLiteral(".table-figure"));
     stream << (wrapper ? wrapper->fingerprint : quint64(0));
+  }
+  if (node.type() == BlockType::CodeFence) {
+    const bool collapsed = collapsedCodeBlocks_ != nullptr && collapsedCodeBlocks_->contains(node.id());
+    stream << collapsed;
   }
   if (formattingCache_.isDirty(node.id()))
     stream << formattingCache_.pass();
@@ -1276,12 +1360,17 @@ std::unique_ptr<BlockLayout> BlockLayoutBuilder::buildLiteralBlock(const Markdow
   layout->setType(node.type());
   layout->setDepth(depth);
   layout->setLiteral(displayLiteralFor(node));
+  layout->setContentSourceStart(literalContentStartOffsetOf(md(), node));
   if (node.type() == BlockType::MathBlock) {
     layout->setMathDelimiter(node.mathDelimiter());
   }
+  const bool isCollapsedCodeFence =
+      node.type() == BlockType::CodeFence && collapsedCodeBlocks_ != nullptr &&
+      collapsedCodeBlocks_->contains(node.id()) &&
+      !(node.codeLanguage() == QLatin1String("mermaid") && renderDiagrams_ && mermaidCache_ != nullptr);
   if (node.type() == BlockType::CodeFence) {
     layout->setCodeLanguage(node.codeLanguage());
-    {
+    if (!isCollapsedCodeFence) {
       BuildAccumTimer t(codeHighlightNs_, perfEnabled_);
       layout->setCodeHighlightSpans(codeHighlighter_.highlight(node.codeLanguage(), layout->literal()));
     }
@@ -1310,6 +1399,21 @@ std::unique_ptr<BlockLayout> BlockLayoutBuilder::buildLiteralBlock(const Markdow
   const qreal codeLineHeight = resolvedStyle && resolvedStyle->text.lineHeight > 0
                                    ? codeFont.pointSizeF() * 96.0 / 72.0 * resolvedStyle->text.lineHeight
                                    : TextFontMetrics(codeFont).height();
+  if (isCollapsedCodeFence) {
+    const int lineCount =
+        layout->literal().isEmpty() ? 0 : static_cast<int>(layout->literal().count(QLatin1Char('\n'))) + 1;
+    const QString lang = node.codeLanguage().isEmpty() ? QStringLiteral("code") : node.codeLanguage();
+    const QString linesText = QCoreApplication::translate("muffin::BlockLayoutBuilder", "%n line(s)", nullptr, lineCount);
+    layout->setCodeCollapsed(true);
+    layout->setCodeCollapsedSummary(QStringLiteral("%1  ·  %2").arg(lang, linesText));
+    const qreal collapsedHeight = std::ceil(qMax<qreal>(codeLineHeight, 22.0) + 12.0);
+    layout->setRect(QRectF(x, y, width, collapsedHeight));
+    auto box = LayoutBox::place(styleKey, resolvedStyle ? *resolvedStyle : ThemeElementStyle{}, usedBox, layout->rect(),
+                                codeFont);
+    box.lineHeight = codeLineHeight;
+    layout->setCssBoxGeometry(std::move(box));
+    return layout;
+  }
   layout->setLiteralEditing(editingLiteral);
   const qreal lineNumberGutter = (node.type() == BlockType::CodeFence && showLineNumbers_)
                                      ? codeLineNumberGutterWidth(layout->literal(), codeFont)
@@ -1502,7 +1606,7 @@ std::unique_ptr<BlockLayout> BlockLayoutBuilder::buildTable(const MarkdownNode& 
   }
 
   const QVector<qreal> columnWidths =
-      tableColumnWidths(node, theme, contentWidth, breakOnSingleNewline_, columnCount, borders.get());
+      tableColumnWidths(node, theme, mathRenderer_, contentWidth, breakOnSingleNewline_, columnCount, borders.get());
 
   const QVector<TableAlignment> alignments = node.tableAlignments();
   std::vector<BlockLayout::TableRowLayout> rows;
@@ -1520,6 +1624,7 @@ std::unique_ptr<BlockLayout> BlockLayoutBuilder::buildTable(const MarkdownNode& 
       BlockLayout::TableCellLayout cell;
       cell.nodeId = cellNode->id();
       cell.contentSourceStart = sourceContentStartForEditableNode(*cellNode);
+      cell.contentSourceEnd = sourceContentEndForEditableNode(*cellNode);
       cell.header = rowNode->tableRowIsHeader();
       cell.alternate = rowIndex % 2 == 1;
       const QString key = cell.header ? QStringLiteral("th") : QStringLiteral("td");

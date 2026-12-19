@@ -22,6 +22,7 @@
 
 #include "render/TextLayout.h"
 #include <QPainter>
+#include <QPainterPath>
 #include <QSettings>
 #include <QTextOption>
 
@@ -626,9 +627,12 @@ void BlockLayout::shiftSourceOffsets(qsizetype delta) {
   for (auto& child : children_)
     child->shiftSourceOffsets(delta);
   for (auto& row : tableRows_)
-    for (auto& cell : row.cells)
+    for (auto& cell : row.cells) {
       if (cell.contentSourceStart >= 0)
         cell.contentSourceStart += delta;
+      if (cell.contentSourceEnd >= 0)
+        cell.contentSourceEnd += delta;
+    }
   for (auto& slot : definitionSlots_) {
     if (slot.sourceStart >= 0)
       slot.sourceStart += delta;
@@ -848,6 +852,39 @@ void BlockLayout::setCodeMaxLineWidth(qreal width) {
 
 qreal BlockLayout::codeMaxLineWidth() const {
   return codeMaxLineWidth_;
+}
+
+void BlockLayout::setCodeCollapsed(bool collapsed) {
+  codeCollapsed_ = collapsed;
+}
+
+bool BlockLayout::isCodeCollapsed() const {
+  return codeCollapsed_;
+}
+
+void BlockLayout::setCodeCollapsedSummary(QString summary) {
+  codeCollapsedSummary_ = std::move(summary);
+}
+
+QString BlockLayout::codeCollapsedSummary() const {
+  return codeCollapsedSummary_;
+}
+
+QRectF BlockLayout::codeFoldToggleRect(const RenderTheme& theme) const {
+  if (type_ != BlockType::CodeFence || isMermaidRendered()) {
+    return {};
+  }
+  if (codeCollapsed_) {
+    return rect_;
+  }
+  const QRectF codeRect = mermaidCodeFenceRect(theme);
+  constexpr qreal kToggleSize = 22.0;
+  constexpr qreal kMarginRight = 8.0;
+  constexpr qreal kMarginTop = 6.0;
+  if (codeRect.width() < kToggleSize + kMarginRight * 2.0 || codeRect.height() < kToggleSize + kMarginTop) {
+    return {};
+  }
+  return QRectF(codeRect.right() - kMarginRight - kToggleSize, codeRect.top() + kMarginTop, kToggleSize, kToggleSize);
 }
 
 qreal BlockLayout::scrollBarStripHeight(const RenderTheme& theme) {
@@ -1739,6 +1776,10 @@ QRectF BlockLayout::mathPreviewContentRect(const RenderTheme& theme) const {
 
 void BlockLayout::paintCodeFence(QPainter& painter, const RenderTheme& theme, QRectF viewRect,
                                  const CodeFenceScrollController* scroll, BlockPaintState state) const {
+  if (type_ == BlockType::CodeFence && codeCollapsed_) {
+    paintCollapsedCodeFence(painter, theme, viewRect, state);
+    return;
+  }
   painter.save();
   auto sourceBox = cssBoxGeometry_;
   sourceBox.borderBox = viewRect;
@@ -1776,6 +1817,69 @@ void BlockLayout::paintCodeFence(QPainter& painter, const RenderTheme& theme, QR
   } else {
     paintLiteralSource(painter, theme, contentRect, codeHighlightSpans_);
   }
+  if (type_ == BlockType::CodeFence && !isMermaidRendered()) {
+    const QRectF toggleDocRect = codeFoldToggleRect(theme);
+    if (!toggleDocRect.isEmpty()) {
+      paintCodeFoldToggle(painter, theme, toggleDocRect.translated(0, viewRect.top() - rect_.top()));
+    }
+  }
+  painter.restore();
+}
+
+void BlockLayout::paintCollapsedCodeFence(QPainter& painter, const RenderTheme& theme, QRectF viewRect,
+                                          BlockPaintState state) const {
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  auto box = cssBoxGeometry_;
+  box.borderBox = viewRect;
+  paintLayoutBox(painter, box, {}, state.hostStyle);
+
+  const qreal cy = viewRect.center().y();
+  const qreal leftPad = viewRect.left() + 14.0;
+  const QColor fg = theme.mutedTextColor();
+
+  // Right-pointing expand chevron (`▸`)
+  QPainterPath chevron;
+  chevron.moveTo(leftPad, cy - 4.0);
+  chevron.lineTo(leftPad + 5.0, cy);
+  chevron.lineTo(leftPad, cy + 4.0);
+  painter.setPen(QPen(fg, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.setBrush(Qt::NoBrush);
+  painter.drawPath(chevron);
+
+  // Summary text (e.g. "python · 350 lines")
+  QFont summaryFont = theme.codeFont();
+  summaryFont.setPointSizeF(qMax<qreal>(8.0, summaryFont.pointSizeF() * 0.92));
+  painter.setFont(summaryFont);
+  painter.setPen(theme.textColor());
+  const QRectF labelRect(leftPad + 12.0, viewRect.top(), qMax<qreal>(1.0, viewRect.width() - 40.0), viewRect.height());
+  const QString summary = codeCollapsedSummary_.isEmpty()
+                              ? (codeLanguage_.isEmpty() ? QStringLiteral("code") : codeLanguage_)
+                              : codeCollapsedSummary_;
+  painter.drawText(labelRect, Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, summary);
+  painter.restore();
+}
+
+void BlockLayout::paintCodeFoldToggle(QPainter& painter, const RenderTheme& theme, QRectF toggleViewRect) const {
+  painter.save();
+  painter.setRenderHint(QPainter::Antialiasing, true);
+  QColor border = theme.textColor();
+  border.setAlpha(38);
+  QColor bg = theme.codeBlockBackgroundColor();
+  bg.setAlpha(220);
+  painter.setPen(QPen(border, 1.0));
+  painter.setBrush(bg);
+  painter.drawRoundedRect(toggleViewRect.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0);
+
+  // Down-pointing collapse chevron (`▾`)
+  const QPointF c = toggleViewRect.center();
+  QPainterPath chevron;
+  chevron.moveTo(c.x() - 4.0, c.y() - 2.0);
+  chevron.lineTo(c.x(), c.y() + 2.5);
+  chevron.lineTo(c.x() + 4.0, c.y() - 2.0);
+  painter.setPen(QPen(theme.mutedTextColor(), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  painter.setBrush(Qt::NoBrush);
+  painter.drawPath(chevron);
   painter.restore();
 }
 

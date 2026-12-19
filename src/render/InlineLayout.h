@@ -176,6 +176,15 @@ public:
   qsizetype sourceOffsetAtVisualLineX(int lineIndex, qreal localX) const;
   QVector<QRectF> selectionRects(qsizetype startOffset, qsizetype endOffset) const;
   QVector<QRectF> selectionRectsForSourceOffsets(qsizetype startSourceOffset, qsizetype endSourceOffset) const;
+  struct InlineMathRange {
+    qsizetype visibleStart = -1;
+    qsizetype visibleEnd = -1;
+    qsizetype contentSourceStart = -1;
+    qsizetype contentSourceEnd = -1;
+    bool isValid() const { return visibleStart >= 0 && visibleEnd > visibleStart; }
+  };
+  InlineMathRange inlineMathRangeAtLocalPos(QPointF localPos) const;
+  InlineMathRange inlineMathRangeAtSourceOffset(qsizetype localSourceOffset) const;
 
   QString plainText() const;
   QString displayText() const;

@@ -254,6 +254,10 @@ SourceEditorColors SourceEditorColors::fromTheme(const RenderTheme& theme) {
   colors.currentLine = mixColor(colors.background, QColor(Qt::black), dark ? 0.12 : 0.04);
   colors.zeroWidthText = colors.heading;
   colors.zeroWidthBackground = dark ? QColor(QStringLiteral("#3a2230")) : QColor(QStringLiteral("#fff0f6"));
+  colors.searchMatch = dark ? mixColor(colors.background, QColor(QStringLiteral("#e5c040")), 0.28)
+                            : QColor(QStringLiteral("#fff2a8"));
+  colors.activeSearchMatch = dark ? mixColor(colors.background, QColor(QStringLiteral("#f5a623")), 0.48)
+                                  : QColor(QStringLiteral("#ffd166"));
   return colors;
 }
 
@@ -358,6 +362,8 @@ void VirtualSourceEdit::bindSession(DocumentSession* session) {
       invalidateTextDrags();
       undoStack_.clear();
       redoStack_.clear();
+      searchMatches_.clear();
+      activeSearchMatch_ = {-1, -1};
       cursor_ = anchor_ = 0;
       preferredColumn_ = -1;
       preedit_.clear();
@@ -367,6 +373,8 @@ void VirtualSourceEdit::bindSession(DocumentSession* session) {
   }
   undoStack_.clear();
   redoStack_.clear();
+  searchMatches_.clear();
+  activeSearchMatch_ = {-1, -1};
   syncFromSession(false);
   updateReadOnlyState();
 }
@@ -841,6 +849,35 @@ qsizetype VirtualSourceEdit::findTextBackward(QStringView text, qsizetype from) 
   return source().lastIndexOf(text, from);
 }
 
+void VirtualSourceEdit::setSearchHighlights(const QVector<SearchMatch>& matches, const SearchMatch& activeMatch) {
+  QVector<QPair<qsizetype, qsizetype>> nextMatches;
+  nextMatches.reserve(matches.size());
+  for (const SearchMatch& match : matches) {
+    if (match.start >= 0 && match.length > 0) {
+      nextMatches.push_back({match.start, match.start + match.length});
+    }
+  }
+  const QPair<qsizetype, qsizetype> nextActive =
+      (activeMatch.start >= 0 && activeMatch.length > 0)
+          ? qMakePair(activeMatch.start, activeMatch.start + activeMatch.length)
+          : qMakePair<qsizetype, qsizetype>(-1, -1);
+  if (searchMatches_ == nextMatches && activeSearchMatch_ == nextActive) {
+    return;
+  }
+  searchMatches_ = std::move(nextMatches);
+  activeSearchMatch_ = nextActive;
+  viewport()->update();
+}
+
+void VirtualSourceEdit::clearSearchHighlights() {
+  if (searchMatches_.isEmpty() && activeSearchMatch_.first < 0) {
+    return;
+  }
+  searchMatches_.clear();
+  activeSearchMatch_ = {-1, -1};
+  viewport()->update();
+}
+
 int VirtualSourceEdit::baseLineHeight() const {
   return qMax(14, static_cast<int>(std::ceil(TextFontMetrics(sourceFont_).lineSpacing() * kLineSpacingScale)));
 }
@@ -965,8 +1002,23 @@ void VirtualSourceEdit::paintEvent(QPaintEvent* event) {
   const qsizetype selEnd = selectionEnd();
   qreal widest = horizontalScrollBar()->maximum() + textAreaWidth();
 
+  qsizetype matchCursor = 0;
+  if (!searchMatches_.isEmpty() && line < source().lineCount()) {
+    const qsizetype firstLineStart = lineStart(line);
+    const auto it = std::lower_bound(searchMatches_.cbegin(), searchMatches_.cend(), firstLineStart,
+                                     [](const QPair<qsizetype, qsizetype>& m, qsizetype start) {
+                                       return m.second <= start;
+                                     });
+    matchCursor = static_cast<qsizetype>(it - searchMatches_.cbegin());
+  }
+
   while (line < source().lineCount() && y < viewport()->height()) {
     const std::shared_ptr<LineLayout> lineLayout = buildLineLayout(line);
+    const qsizetype lineBegin = lineLayout->sourceStart;
+    const qsizetype lineEndOffset = lineLayout->sourceStart + lineLayout->length;
+    while (matchCursor < searchMatches_.size() && searchMatches_[matchCursor].second <= lineBegin) {
+      ++matchCursor;
+    }
     heights_.setHeight(line, lineLayout->height);
     widest = qMax(widest, lineLayout->width);
     if (line == currentLine) {
@@ -1007,8 +1059,34 @@ void VirtualSourceEdit::paintEvent(QPaintEvent* event) {
         const qreal chunkX =
             wordWrap_ ? originX : kGutterWidth + kTextInset - std::fmod(horizontalScrollBar()->value(), advance);
         const qsizetype absoluteStart = lineLayout->sourceStart + chunkStart;
+        const qsizetype absoluteEnd = absoluteStart + chunkLength;
+        bool paintedActiveInChunk = false;
+        for (qsizetype mi = matchCursor; mi < searchMatches_.size() && searchMatches_[mi].first < absoluteEnd; ++mi) {
+          const auto& m = searchMatches_[mi];
+          const qsizetype mStart = qMax(m.first, absoluteStart);
+          const qsizetype mEnd = qMin(m.second, absoluteEnd);
+          if (mEnd <= mStart) {
+            continue;
+          }
+          const bool isActive = (m == activeSearchMatch_);
+          if (isActive) {
+            paintedActiveInChunk = true;
+          }
+          const qreal mx = chunkX + (mStart - absoluteStart) * advance;
+          painter.fillRect(QRectF(mx, rowY, (mEnd - mStart) * advance, rowHeight),
+                           isActive ? colors_.activeSearchMatch : colors_.searchMatch);
+        }
+        if (!paintedActiveInChunk && activeSearchMatch_.first >= 0 && activeSearchMatch_.second > absoluteStart &&
+            activeSearchMatch_.first < absoluteEnd) {
+          const qsizetype mStart = qMax(activeSearchMatch_.first, absoluteStart);
+          const qsizetype mEnd = qMin(activeSearchMatch_.second, absoluteEnd);
+          if (mEnd > mStart) {
+            const qreal mx = chunkX + (mStart - absoluteStart) * advance;
+            painter.fillRect(QRectF(mx, rowY, (mEnd - mStart) * advance, rowHeight), colors_.activeSearchMatch);
+          }
+        }
         const qsizetype selectedStart = qMax(selStart, absoluteStart);
-        const qsizetype selectedEnd = qMin(selEnd, absoluteStart + chunkLength);
+        const qsizetype selectedEnd = qMin(selEnd, absoluteEnd);
         QRectF selectedRect;
         if (selectedEnd > selectedStart) {
           const qreal sx = chunkX + (selectedStart - absoluteStart) * advance;
@@ -1040,6 +1118,34 @@ void VirtualSourceEdit::paintEvent(QPaintEvent* event) {
       }
     } else {
       QVector<QTextLayout::FormatRange> selections;
+      bool paintedActiveInLine = false;
+      for (qsizetype mi = matchCursor; mi < searchMatches_.size() && searchMatches_[mi].first < lineEndOffset; ++mi) {
+        const auto& m = searchMatches_[mi];
+        const qsizetype mStart = qMax(m.first, lineBegin);
+        const qsizetype mEnd = qMin(m.second, lineEndOffset);
+        if (mEnd <= mStart) {
+          continue;
+        }
+        const bool isActive = (m == activeSearchMatch_);
+        if (isActive) {
+          paintedActiveInLine = true;
+        }
+        QTextCharFormat matchFmt;
+        matchFmt.setBackground(isActive ? colors_.activeSearchMatch : colors_.searchMatch);
+        selections.push_back(
+            {static_cast<int>(mStart - lineBegin), static_cast<int>(mEnd - mStart), matchFmt});
+      }
+      if (!paintedActiveInLine && activeSearchMatch_.first >= 0 && activeSearchMatch_.second > lineBegin &&
+          activeSearchMatch_.first < lineEndOffset) {
+        const qsizetype mStart = qMax(activeSearchMatch_.first, lineBegin);
+        const qsizetype mEnd = qMin(activeSearchMatch_.second, lineEndOffset);
+        if (mEnd > mStart) {
+          QTextCharFormat matchFmt;
+          matchFmt.setBackground(colors_.activeSearchMatch);
+          selections.push_back(
+              {static_cast<int>(mStart - lineBegin), static_cast<int>(mEnd - mStart), matchFmt});
+        }
+      }
       const qsizetype localStart = qMax<qsizetype>(0, selStart - lineLayout->sourceStart);
       const qsizetype localEnd = qMin<qsizetype>(lineLayout->length, selEnd - lineLayout->sourceStart);
       if (localEnd > localStart) {

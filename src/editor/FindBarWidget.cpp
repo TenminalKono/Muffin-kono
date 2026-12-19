@@ -8,6 +8,8 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QShowEvent>
+#include <QSignalBlocker>
+#include <QToolButton>
 
 muffin::FindBarWidget::FindBarWidget(QWidget* parent) : QWidget(parent) {
   setupUi();
@@ -22,12 +24,23 @@ void muffin::FindBarWidget::setupUi() {
   auto* findRow = new QHBoxLayout();
   findRow->setSpacing(4);
 
+  replaceToggleButton_ = new QToolButton(this);
+  replaceToggleButton_->setObjectName(QStringLiteral("replaceToggleButton"));
+  replaceToggleButton_->setCheckable(true);
+  replaceToggleButton_->setAutoRaise(true);
+  replaceToggleButton_->setFixedSize(22, 22);
+  replaceToggleButton_->setCursor(Qt::PointingHandCursor);
+  replaceToggleButton_->setFocusPolicy(Qt::TabFocus);
+  replaceToggleButton_->setArrowType(Qt::RightArrow);
+  connect(replaceToggleButton_, &QToolButton::toggled, this, [this](bool checked) { setReplaceVisible(checked); });
+
   findEdit_ = new QLineEdit(this);
   findEdit_->setMinimumWidth(180);
   connect(findEdit_, &QLineEdit::textChanged, this, [this](const QString& text) {
     Q_UNUSED(text)
     setResultInfo(0, 0);
     emit searchParametersChanged();
+    emit findQueryChanged();
   });
   // QLineEdit propagates Return/Enter to its parent. Handle it once in
   // keyPressEvent, including Shift for backward search.
@@ -45,10 +58,12 @@ void muffin::FindBarWidget::setupUi() {
   connect(regexCheck_, &QCheckBox::toggled, this, [this] {
     setResultInfo(0, 0);
     emit searchParametersChanged();
+    emit findQueryChanged();
   });
   connect(caseCheck_, &QCheckBox::toggled, this, [this] {
     setResultInfo(0, 0);
     emit searchParametersChanged();
+    emit findQueryChanged();
   });
 
   resultLabel_ = new QLabel(this);
@@ -57,6 +72,7 @@ void muffin::FindBarWidget::setupUi() {
   closeButton_ = new QPushButton(this);
   connect(closeButton_, &QPushButton::clicked, this, &FindBarWidget::closed);
 
+  findRow->addWidget(replaceToggleButton_);
   findRow->addWidget(findEdit_);
   findRow->addWidget(prevButton_);
   findRow->addWidget(nextButton_);
@@ -71,7 +87,7 @@ void muffin::FindBarWidget::setupUi() {
   // Replace row (hidden by default)
   replaceRow_ = new QWidget(this);
   auto* replaceLayout = new QHBoxLayout(replaceRow_);
-  replaceLayout->setContentsMargins(0, 0, 0, 0);
+  replaceLayout->setContentsMargins(26, 0, 0, 0);
   replaceLayout->setSpacing(4);
 
   replaceEdit_ = new QLineEdit(replaceRow_);
@@ -110,6 +126,18 @@ void muffin::FindBarWidget::retranslateUi() {
   replaceAllButton_->setText(tr("Replace All"));
   regexCheck_->setText(tr("Regex"));
   caseCheck_->setText(tr("Match Case"));
+  updateReplaceToggleVisuals();
+}
+
+void muffin::FindBarWidget::updateReplaceToggleVisuals() {
+  if (!replaceToggleButton_ || !replaceRow_) {
+    return;
+  }
+  const bool visible = replaceRow_->isVisible();
+  replaceToggleButton_->setArrowType(visible ? Qt::DownArrow : Qt::RightArrow);
+  const QString label = visible ? tr("Hide Replace") : tr("Show Replace");
+  replaceToggleButton_->setToolTip(label);
+  replaceToggleButton_->setAccessibleName(label);
 }
 
 void muffin::FindBarWidget::setSearchText(const QString& text) {
@@ -131,6 +159,15 @@ bool muffin::FindBarWidget::caseSensitiveEnabled() const {
 
 void muffin::FindBarWidget::setReplaceVisible(bool visible) {
   replaceRow_->setVisible(visible);
+  if (replaceToggleButton_) {
+    const QSignalBlocker blocker(replaceToggleButton_);
+    replaceToggleButton_->setChecked(visible);
+  }
+  updateReplaceToggleVisuals();
+}
+
+bool muffin::FindBarWidget::isReplaceVisible() const {
+  return replaceRow_ && replaceRow_->isVisible();
 }
 
 void muffin::FindBarWidget::activateFind() {
@@ -139,7 +176,7 @@ void muffin::FindBarWidget::activateFind() {
 }
 
 void muffin::FindBarWidget::activateReplace() {
-  replaceRow_->setVisible(true);
+  setReplaceVisible(true);
   findEdit_->setFocus();
   findEdit_->selectAll();
 }
@@ -150,8 +187,10 @@ void muffin::FindBarWidget::setSearchBusy() {
 
 void muffin::FindBarWidget::setResultInfo(qsizetype current, qsizetype total) {
   resultLabel_->setToolTip(QString());
-  if (current < 0) {
+  if (current < 0 && total <= 0) {
     resultLabel_->setText(tr("Not found"));
+  } else if (total > 0 && current < 0) {
+    resultLabel_->setText(tr("%1/%2").arg(0).arg(total));
   } else if (total > 0) {
     resultLabel_->setText(tr("%1/%2").arg(current + 1).arg(total));
   } else {

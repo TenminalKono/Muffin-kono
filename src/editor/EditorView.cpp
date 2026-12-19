@@ -238,6 +238,7 @@ void EditorView::refreshPendingResources() {
 }
 
 void EditorView::setDocument(const MarkdownDocument& document, QString documentPath, bool cooperative) {
+  stopScrollAnimation();
   cancelBlockInteraction();
   resetSelectionDrag();
   cooperative = cooperative || livePreview_;
@@ -253,6 +254,9 @@ void EditorView::setDocument(const MarkdownDocument& document, QString documentP
   cssPaintTimer_->stop();
   if (document_ != &document || documentPath_ != documentPath) {
     openSequenceMenus_.clear();
+    collapsedCodeBlocks_.clear();
+    searchMatches_.clear();
+    activeSearchMatch_ = {-1, -1};
     viewportScrollRemainder_ = 0.0;
   }
   document_ = &document;
@@ -266,6 +270,7 @@ void EditorView::setDocument(const MarkdownDocument& document, QString documentP
       retireLayout(std::move(layoutBuild_));
     layoutBuild_ = std::make_unique<DocumentLayout>();
     layoutBuild_->setCodeFenceScroll(codeFenceScroll_);
+    layoutBuild_->setCollapsedCodeBlocks(&collapsedCodeBlocks_);
     layoutBuild_->setMermaidRenderCache(&mermaidCache_);
     layoutBuild_->setEditingHtmlBlock(editingHtmlBlockId_);
     const auto size = themeViewportSize();
@@ -540,7 +545,7 @@ bool EditorView::refreshBlocksInternal(const QVector<NodeId>& blockIds, const Ma
   }
   updateCursorHitFromPosition(caretRow);
   updateTableToolbar();
-  if (reason != DocumentLayout::BlockUpdateReason::Representation)
+  if (reason == DocumentLayout::BlockUpdateReason::Content)
     ensureCursorVisible();
   // Include the caret so a caret outside the refreshed blocks (e.g. on the
   // virtual trailing paragraph below the last block) repaints too — both the
@@ -644,6 +649,7 @@ void EditorView::setTheme(RenderTheme theme) {
 void EditorView::adoptSelection(SelectionRange selection, bool hitIsFresh) {
   const SelectionRange previousSelection = selection_;
   selection_ = selection;
+  autoExpandCollapsedCodeBlocks(selection_);
   resetCaretBlink();
   refreshInlineProjectionForSelectionChange(previousSelection);
   if (hitIsFresh) {
@@ -651,6 +657,87 @@ void EditorView::adoptSelection(SelectionRange selection, bool hitIsFresh) {
   }
   ensureCursorVisible();
   updateTableToolbar();
+}
+
+bool EditorView::autoExpandCollapsedCodeBlocks(const SelectionRange& selection) {
+  if (collapsedCodeBlocks_.isEmpty() || !document_ || !layout_) {
+    return false;
+  }
+  QVector<NodeId> expanded;
+  const auto tryExpand = [&](const CursorPosition& pos) {
+    if (!pos.isValid() || pos.afterBlock) {
+      return;
+    }
+    const NodeId topId = layout_->topLevelBlockIdFor(pos.blockId);
+    const NodeId target = topId.isValid() ? topId : pos.blockId;
+    if (collapsedCodeBlocks_.remove(target)) {
+      blockBuiltAt_.remove(target);
+      if (!expanded.contains(target)) {
+        expanded.append(target);
+      }
+    }
+  };
+  tryExpand(selection.focus);
+  tryExpand(selection.anchor);
+  if (expanded.isEmpty()) {
+    return false;
+  }
+  if (!refreshBlocksInternal(expanded, *document_, true, DocumentLayout::BlockUpdateReason::Representation)) {
+    rebuildLayout(true);
+  }
+  return true;
+}
+
+void EditorView::toggleCodeBlockCollapsed(NodeId blockId) {
+  if (!blockId.isValid()) {
+    return;
+  }
+  setCodeBlockCollapsed(blockId, !isCodeBlockCollapsed(blockId));
+}
+
+void EditorView::setCodeBlockCollapsed(NodeId blockId, bool collapsed) {
+  if (!blockId.isValid()) {
+    return;
+  }
+  const NodeId target = layout_ && layout_->topLevelBlockIdFor(blockId).isValid()
+                            ? layout_->topLevelBlockIdFor(blockId)
+                            : blockId;
+  const bool wasCollapsed = collapsedCodeBlocks_.contains(target);
+  if (wasCollapsed == collapsed) {
+    return;
+  }
+  const ScopedViewportPin pin(*this, target);
+  if (collapsed) {
+    collapsedCodeBlocks_.insert(target);
+  } else {
+    collapsedCodeBlocks_.remove(target);
+  }
+  blockBuiltAt_.remove(target);
+  if (layout_) {
+    layout_->setCollapsedCodeBlocks(&collapsedCodeBlocks_);
+  }
+  if (document_) {
+    if (!refreshBlocksInternal({target}, *document_, true, DocumentLayout::BlockUpdateReason::Representation)) {
+      rebuildLayout(true);
+    }
+  }
+  updateCodeControls();
+}
+
+bool EditorView::isCodeBlockCollapsed(NodeId blockId) const {
+  if (!blockId.isValid()) {
+    return false;
+  }
+  if (collapsedCodeBlocks_.contains(blockId)) {
+    return true;
+  }
+  if (layout_) {
+    const NodeId topId = layout_->topLevelBlockIdFor(blockId);
+    if (topId.isValid() && collapsedCodeBlocks_.contains(topId)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void EditorView::setCursorHit(HitTestResult hit) {
@@ -798,6 +885,35 @@ void EditorView::clearCursor() {
   resetSelectionDrag();
   updateCodeControls();
   updateTableToolbar();
+  diag::updateViewport(viewport());
+}
+
+void EditorView::setSearchHighlights(const QVector<SearchMatch>& matches, const SearchMatch& activeMatch) {
+  QVector<QPair<qsizetype, qsizetype>> nextMatches;
+  nextMatches.reserve(matches.size());
+  for (const SearchMatch& match : matches) {
+    if (match.start >= 0 && match.length > 0) {
+      nextMatches.push_back({match.start, match.start + match.length});
+    }
+  }
+  const QPair<qsizetype, qsizetype> nextActive =
+      (activeMatch.start >= 0 && activeMatch.length > 0)
+          ? qMakePair(activeMatch.start, activeMatch.start + activeMatch.length)
+          : qMakePair<qsizetype, qsizetype>(-1, -1);
+  if (searchMatches_ == nextMatches && activeSearchMatch_ == nextActive) {
+    return;
+  }
+  searchMatches_ = std::move(nextMatches);
+  activeSearchMatch_ = nextActive;
+  diag::updateViewport(viewport());
+}
+
+void EditorView::clearSearchHighlights() {
+  if (searchMatches_.isEmpty() && activeSearchMatch_.first < 0) {
+    return;
+  }
+  searchMatches_.clear();
+  activeSearchMatch_ = {-1, -1};
   diag::updateViewport(viewport());
 }
 
@@ -993,6 +1109,22 @@ void EditorView::wheelEvent(QWheelEvent* event) {
     updateTableToolbar();
     return;
   }
+  const int wheelLines = QApplication::wheelScrollLines();
+  const bool discreteMouseWheel = event->pixelDelta().isNull() && event->phase() == Qt::NoScrollPhase &&
+                                  event->source() == Qt::MouseEventNotSynthesized && event->angleDelta().y() != 0 &&
+                                  !event->modifiers().testFlag(Qt::ControlModifier) && wheelLines > 0;
+  if (discreteMouseWheel) {
+    if (scrollAnimation_ && scrollAnimation_->state() == QAbstractAnimation::Running) {
+      scrollAnimation_->stop();
+    }
+    const qreal stepPx = qMax(1, verticalScrollBar()->singleStep());
+    const qreal deltaPx = (-static_cast<qreal>(event->angleDelta().y()) / 120.0) * wheelLines * stepPx;
+    startSmoothWheelScroll(deltaPx);
+    event->accept();
+    updateCodeControls();
+    updateTableToolbar();
+    return;
+  }
   stopScrollAnimation();
   QAbstractScrollArea::wheelEvent(event);
   updateCodeControls();
@@ -1065,6 +1197,12 @@ void EditorView::mousePressEvent(QMouseEvent* event) {
       const QScopedValueRollback<bool> toggling(togglingTaskCheckbox_, true);
       const ScopedViewportPin pin(*this);
       emit taskCheckboxToggled(hit.blockId);
+      event->accept();
+      return;
+    }
+    if (hit.isValid() && hit.codeFoldToggleHit) {
+      stopScrollAnimation();
+      toggleCodeBlockCollapsed(hit.blockId);
       event->accept();
       return;
     }
@@ -1188,15 +1326,24 @@ void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
   }
 
   QString text;
+  const InlineLayout* inlineLayout = nullptr;
+  QPointF inlineOrigin;
+  qsizetype contentSourceStart = -1;
   if (hit.zone == HitTestResult::Zone::TableCell) {
     const auto& rows = block->tableRows();
     if (hit.tableRow >= 0 && hit.tableRow < static_cast<int>(rows.size()) && hit.tableColumn >= 0 &&
         hit.tableColumn < static_cast<int>(rows[hit.tableRow].cells.size())) {
-      const InlineLayout* cellLayout = &rows[hit.tableRow].cells[hit.tableColumn].text;
-      text = cellLayout->visibleText();
+      const auto& cell = rows[hit.tableRow].cells[hit.tableColumn];
+      inlineLayout = &cell.text;
+      inlineOrigin = cell.textOrigin();
+      contentSourceStart = cell.contentSourceStart;
+      text = inlineLayout->visibleText();
     }
   } else if (hit.zone == HitTestResult::Zone::Text) {
-    if (const InlineLayout* inlineLayout = block->inlineLayout()) {
+    inlineLayout = block->inlineLayout();
+    if (inlineLayout) {
+      inlineOrigin = block->inlineTextOrigin();
+      contentSourceStart = block->contentSourceStart();
       text = inlineLayout->visibleText();
     }
   } else {
@@ -1209,20 +1356,46 @@ void EditorView::mouseDoubleClickEvent(QMouseEvent* event) {
     return;
   }
 
-  const auto [wordStart, wordEnd] = wordRangeAtOffset(text, hit.textOffset);
-  if (wordStart >= wordEnd) {
-    QAbstractScrollArea::mouseDoubleClickEvent(event);
-    return;
+  // Double-clicking an inline math formula selects its full LaTeX body (matching Typora)
+  // while anchoring sourceOffset inside [contentStart, contentEnd] so the formula stays revealed.
+  CursorPosition anchor = hit.cursorPosition();
+  CursorPosition focus = hit.cursorPosition();
+  bool selectedInlineMath = false;
+  if (inlineLayout) {
+    const QPointF documentPos(event->position().x(), event->position().y() + scrollY());
+    InlineLayout::InlineMathRange mathRange = inlineLayout->inlineMathRangeAtLocalPos(documentPos - inlineOrigin);
+    if (!mathRange.isValid() && hit.sourceOffset >= 0 && contentSourceStart >= 0) {
+      mathRange = inlineLayout->inlineMathRangeAtSourceOffset(hit.sourceOffset - contentSourceStart);
+    }
+    if (mathRange.isValid()) {
+      anchor.text.textOffset = mathRange.visibleStart;
+      focus.text.textOffset = mathRange.visibleEnd;
+      if (contentSourceStart >= 0 && mathRange.contentSourceStart >= 0 &&
+          mathRange.contentSourceEnd >= mathRange.contentSourceStart) {
+        anchor.text.sourceOffset = contentSourceStart + mathRange.contentSourceStart;
+        focus.text.sourceOffset = contentSourceStart + mathRange.contentSourceEnd;
+      } else {
+        anchor.text.sourceOffset = -1;
+        focus.text.sourceOffset = -1;
+      }
+      selectedInlineMath = true;
+    }
   }
 
-  // Build selection from word boundaries.
-  CursorPosition anchor = hit.cursorPosition();
-  anchor.text.textOffset = wordStart;
-  anchor.text.sourceOffset = -1;
+  if (!selectedInlineMath) {
+    const auto [wordStart, wordEnd] = wordRangeAtOffset(text, hit.textOffset);
+    if (wordStart >= wordEnd) {
+      QAbstractScrollArea::mouseDoubleClickEvent(event);
+      return;
+    }
 
-  CursorPosition focus = hit.cursorPosition();
-  focus.text.textOffset = wordEnd;
-  focus.text.sourceOffset = -1;
+    // Build selection from word boundaries.
+    anchor.text.textOffset = wordStart;
+    anchor.text.sourceOffset = -1;
+
+    focus.text.textOffset = wordEnd;
+    focus.text.sourceOffset = -1;
+  }
 
   SelectionRange range;
   range.anchor = anchor;
@@ -1537,6 +1710,7 @@ void EditorView::rebuildLayout(bool preserveViewport) {
   // codeFenceScroll_ directly) scrolls the text — so drag selections desynchronized from the text,
   // the shift growing with the horizontal scroll offset.
   layout_->setCodeFenceScroll(codeFenceScroll_);
+  layout_->setCollapsedCodeBlocks(&collapsedCodeBlocks_);
   layout_->setMermaidRenderCache(&mermaidCache_);
 
   if (document_) {
@@ -1570,6 +1744,7 @@ void EditorView::rebuildLayout(bool preserveViewport) {
   } else {
     layout_ = std::make_unique<DocumentLayout>();
     layout_->setCodeFenceScroll(codeFenceScroll_);
+    layout_->setCollapsedCodeBlocks(&collapsedCodeBlocks_);
     layout_->setMermaidRenderCache(&mermaidCache_);
     updateScrollBars();
   }
@@ -1605,7 +1780,8 @@ void EditorView::updateCodeCopyButton() {
   const auto& pointer = cssPaintContext_.pointer;
   if (document_ && !loading_ && pointer && !cssPaintContext_.pressed && !blockInteractionActive()) {
     const auto* block = blockAtViewportPos(*pointer);
-    if (block && block->type() == BlockType::CodeFence && !block->isMermaidRendered() && !block->literal().isEmpty()) {
+    if (block && block->type() == BlockType::CodeFence && !block->isMermaidRendered() && !block->isCodeCollapsed() &&
+        !block->literal().isEmpty()) {
       const QRect bounds = block->rect().translated(0, -scrollY()).toAlignedRect().intersected(viewport()->rect());
       if (bounds.contains(pointer->toPoint())) {
         codeCopyButton_->showFor(block->nodeId(), bounds, codeLanguageEditor_->visibleGeometry(), theme_);
@@ -1930,6 +2106,8 @@ void EditorView::updateMouseCursor(QPointF viewportPos) {
   } else if (hit.isValid() && !hit.imageSrc.isEmpty()) {
     viewport()->setCursor(Qt::PointingHandCursor);
   } else if (hit.isValid() && !hit.mermaidMenuActorId.isEmpty()) {
+    viewport()->setCursor(Qt::PointingHandCursor);
+  } else if (hit.isValid() && hit.codeFoldToggleHit) {
     viewport()->setCursor(Qt::PointingHandCursor);
   } else if (hit.isValid() &&
              (hit.zone == HitTestResult::Zone::Text || hit.zone == HitTestResult::Zone::Code ||

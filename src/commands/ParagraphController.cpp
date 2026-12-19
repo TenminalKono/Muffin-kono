@@ -279,7 +279,14 @@ bool ParagraphController::resolveBlockContext(BlockContext& context) const {
   context.contentEnd = blockEnd;
   context.contentText = markdown.mid(contentStart, blockEnd - contentStart);
   context.headingLevel = headingLevel;
-  context.cursorSourceOffset = ctx_.selection->cursorPosition().text.sourceOffset;
+  const CursorPosition cursor = ctx_.selection->cursorPosition();
+  if (cursor.text.sourceOffset >= 0) {
+    context.cursorSourceOffset = cursor.text.sourceOffset;
+  } else if (cursor.afterBlock) {
+    context.cursorSourceOffset = blockEnd;
+  } else {
+    context.cursorSourceOffset = contentStart + qBound<qsizetype>(0, cursor.text.textOffset, context.contentText.size());
+  }
   return true;
 }
 
@@ -814,12 +821,20 @@ bool ParagraphController::insertCodeBlockWithSplit() {
     // No selection: split at cursor — same as buildSplitTextBlock with code block in between
     const qsizetype contentOffset =
         qBound<qsizetype>(0, context.cursorSourceOffset - context.contentStart, context.contentText.size());
+    const QString open = codeFenceOpen();
+    if (context.blockType == BlockType::Heading && contentOffset == 0) {
+      const QString inserted = open + QStringLiteral("\n\n```\n\n");
+      return applyBlockDelta(EditTransaction::Kind::InsertText, QStringLiteral("Insert Code Block"),
+                             context.blockStart, 0, inserted, context.blockStart + open.size() + 1, {}, true);
+    }
+    if (context.blockType == BlockType::Heading && contentOffset == context.contentText.size()) {
+      return insertCodeBlock();
+    }
     const InlineSplitPlan splitPlan = inlineSplitPlanAt(*context.editableNode, QStringView(context.contentText),
                                                         context.contentStart, context.contentStart + contentOffset);
     qsizetype nextOffset = normalizeSplitOffset(nextContent, contentOffset);
 
     // blockBreak: paragraph-break + code-block + paragraph-break + heading-prefix
-    const QString open = codeFenceOpen();
     QString blockBreak = QStringLiteral("\n\n") + open + QStringLiteral("\n\n```\n\n") + headingPrefix;
     blockBreak = splitPlan.wrap(std::move(blockBreak));
     nextContent.insert(nextOffset, blockBreak);
@@ -881,6 +896,14 @@ bool ParagraphController::insertFormulaBlockWithSplit() {
   if (sel.isCollapsed()) {
     const qsizetype contentOffset =
         qBound<qsizetype>(0, context.cursorSourceOffset - context.contentStart, context.contentText.size());
+    if (context.blockType == BlockType::Heading && contentOffset == 0) {
+      const QString inserted = QStringLiteral("$$\n\n$$\n\n");
+      return applyBlockDelta(EditTransaction::Kind::InsertText, QStringLiteral("Insert Formula Block"),
+                             context.blockStart, 0, inserted, context.blockStart + 3, {}, true);
+    }
+    if (context.blockType == BlockType::Heading && contentOffset == context.contentText.size()) {
+      return insertFormulaBlock();
+    }
     const InlineSplitPlan splitPlan = inlineSplitPlanAt(*context.editableNode, QStringView(context.contentText),
                                                         context.contentStart, context.contentStart + contentOffset);
     qsizetype nextOffset = normalizeSplitOffset(nextContent, contentOffset);
@@ -926,13 +949,22 @@ bool ParagraphController::toggleCodeBlock() {
   if (!ctx_.hasSession() || !ctx_.hasCursor())
     return false;
 
-  const NodeId blockId = ctx_.selection->cursorPosition().blockId;
+  const CursorPosition cursor = ctx_.selection->cursorPosition();
+  const NodeId blockId = cursor.blockId;
   if (!blockId.isValid())
     return false;
 
   MarkdownNode* node = ctx_.session->document().node(blockId);
   if (!node)
     return false;
+
+  // Clicking below the last block places a virtual trailing caret (`afterBlock == true`).
+  // Append a fresh code block below the block instead of splitting or converting it.
+  if (cursor.afterBlock) {
+    const QString open = codeFenceOpen();
+    return insertBlockAfterNode(*node, open + QStringLiteral("\n\n```"), open.size() + 1,
+                                QStringLiteral("Insert Code Block"));
+  }
 
   const BlockType type = node->type();
 
@@ -973,13 +1005,20 @@ bool ParagraphController::toggleFormulaBlock() {
   if (!ctx_.hasSession() || !ctx_.hasCursor())
     return false;
 
-  const NodeId blockId = ctx_.selection->cursorPosition().blockId;
+  const CursorPosition cursor = ctx_.selection->cursorPosition();
+  const NodeId blockId = cursor.blockId;
   if (!blockId.isValid())
     return false;
 
   MarkdownNode* node = ctx_.session->document().node(blockId);
   if (!node)
     return false;
+
+  // Clicking below the last block places a virtual trailing caret (`afterBlock == true`).
+  // Append a fresh math block below the block instead of splitting or converting it.
+  if (cursor.afterBlock) {
+    return insertBlockAfterNode(*node, QStringLiteral("$$\n\n$$"), 3, QStringLiteral("Insert Formula Block"));
+  }
 
   const BlockType type = node->type();
 

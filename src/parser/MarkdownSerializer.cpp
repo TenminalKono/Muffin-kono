@@ -300,7 +300,56 @@ QString MarkdownSerializer::serializeFrontMatter(const MarkdownNode& node) const
 }
 
 QString MarkdownSerializer::escapeTableCell(QString text) const {
-  return text.replace('|', QStringLiteral("\\|")).replace('\n', QStringLiteral("<br>"));
+  QString out;
+  out.reserve(text.size() + 8);
+  for (qsizetype i = 0; i < text.size(); ++i) {
+    const QChar ch = text.at(i);
+    if (ch == QLatin1Char('$') && (i == 0 || text.at(i - 1) != QLatin1Char('\\'))) {
+      qsizetype delim = 0;
+      while (i + delim < text.size() && text.at(i + delim) == QLatin1Char('$')) {
+        ++delim;
+      }
+      if (delim == 1 || delim == 2) {
+        qsizetype j = i + delim;
+        qsizetype closePos = -1;
+        while (j < text.size()) {
+          if (text.at(j) == QLatin1Char('\n')) {
+            break;
+          }
+          if (text.at(j) == QLatin1Char('\\') && j + 1 < text.size()) {
+            j += 2;
+            continue;
+          }
+          if (text.at(j) == QLatin1Char('$')) {
+            qsizetype closeLen = 0;
+            while (j + closeLen < text.size() && text.at(j + closeLen) == QLatin1Char('$')) {
+              ++closeLen;
+            }
+            if (closeLen == delim && j > i + delim) {
+              closePos = j + closeLen;
+              break;
+            }
+            j += closeLen;
+            continue;
+          }
+          ++j;
+        }
+        if (closePos > i) {
+          out.append(QStringView(text).mid(i, closePos - i));
+          i = closePos - 1;
+          continue;
+        }
+      }
+    }
+    if (ch == QLatin1Char('|')) {
+      out.append(QStringLiteral("\\|"));
+    } else if (ch == QLatin1Char('\n')) {
+      out.append(QStringLiteral("<br>"));
+    } else {
+      out.append(ch);
+    }
+  }
+  return out;
 }
 
 QString MarkdownSerializer::tableDelimiter(TableAlignment alignment) const {

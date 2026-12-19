@@ -377,6 +377,9 @@ BlockHeightEstimator::estimateLiteralBlock(const MarkdownNode& node, const Rende
   const QFont font = isMath ? theme.mathFont() : theme.codeFont();
   const qreal lineHeight =
       isMath ? std::max<qreal>(14.0, TextFontMetrics(theme.mathFont()).height()) : theme.codeLineHeight();
+  if (node.type() == BlockType::CodeFence && collapsedCodeBlocks_ && collapsedCodeBlocks_->contains(node.id())) {
+    return {std::ceil(std::max<qreal>(lineHeight, 22.0) + 12.0), false};
+  }
   const QMarginsF padding = LayoutBox::insets(theme.elementBoxStyle(QStringLiteral("pre"), nullptr, width));
   const qreal lineNumberGutter = (node.type() == BlockType::CodeFence && showLineNumbers_)
                                      ? codeLineNumberGutterWidth(literal, theme.codeFont())

@@ -322,7 +322,7 @@ void muffin::PrefsMarkdownPage::loadSettings() {
   relaxedInlineMathCheck_->setEnabled(inlineMathCheck_->isChecked());
   loadCheck(subscriptCheck_, QStringLiteral("markdown/subscript"), false);
   loadCheck(superscriptCheck_, QStringLiteral("markdown/superscript"), false);
-  loadCheck(highlightCheck_, QStringLiteral("markdown/highlight"), false);
+  loadCheck(highlightCheck_, QStringLiteral("markdown/highlight"), true);
   loadCheck(renderEmojiCheck_, QStringLiteral("markdown/renderEmoji"), true);
   loadCheck(alertBoxCheck_, QStringLiteral("markdown/alertBox"), true);
   loadCheck(diagramsCheck_, QStringLiteral("markdown/diagrams"), true);

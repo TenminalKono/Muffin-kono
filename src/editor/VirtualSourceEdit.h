@@ -1,5 +1,6 @@
 #pragma once
 
+#include "editor/DocumentSearch.h"
 #include "editor/InputMethodState.h"
 #include "editor/SelectionAutoScroll.h"
 
@@ -67,6 +68,8 @@ struct SourceEditorColors {
   QColor zeroWidthText;
   QColor zeroWidthBackground;
   QColor spell;
+  QColor searchMatch;
+  QColor activeSearchMatch;
 
   static SourceEditorColors fromTheme(const RenderTheme& theme);
 };
@@ -123,6 +126,8 @@ public:
   void selectNextOccurrence();
   qsizetype findText(QStringView text, qsizetype from = 0) const;
   qsizetype findTextBackward(QStringView text, qsizetype from = -1) const;
+  void setSearchHighlights(const QVector<SearchMatch>& matches, const SearchMatch& activeMatch = {});
+  void clearSearchHighlights();
 
   void ensureCursorVisible();
   void centerCursor();
@@ -270,6 +275,8 @@ private:
   QTimer* cursorTimer_ = nullptr;
   QVector<EditRecord> undoStack_;
   QVector<EditRecord> redoStack_;
+  QVector<QPair<qsizetype, qsizetype>> searchMatches_;
+  QPair<qsizetype, qsizetype> activeSearchMatch_{-1, -1};
   mutable QHash<int, std::shared_ptr<LineLayout>> layoutCache_;
   mutable QList<int> layoutLru_;
 };

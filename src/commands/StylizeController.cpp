@@ -1015,6 +1015,30 @@ bool StylizeController::applyStyleDelta(EditTransaction::Kind kind, const QStrin
   if (!ctx_.hasSession()) {
     return false;
   }
+  // Preserve ancestor container NodeIds (List, ListItem, BlockQuote, Table, TableRow)
+  // so inline formatting inside nested blocks stays on the local-edit path and keeps
+  // ViewportAnchor pins valid instead of regenerating top-level container IDs.
+  {
+    const MarkdownDocument& doc = ctx_.session->document();
+    const qsizetype baseCount = nodeHints.size();
+    const auto hasHint = [&](NodeId id) {
+      for (const LocalEditNodeHint& h : nodeHints) {
+        if (h.nodeId == id) {
+          return true;
+        }
+      }
+      return false;
+    };
+    for (qsizetype i = 0; i < baseCount; ++i) {
+      const MarkdownNode* cur = doc.node(nodeHints.at(i).nodeId);
+      while (cur && cur->parent() && cur->parent()->type() != BlockType::Document) {
+        cur = cur->parent();
+        if (cur->id().isValid() && !hasHint(cur->id())) {
+          nodeHints.push_back(LocalEditNodeHint{cur->id(), cur->sourceRange().byteStart, cur->type()});
+        }
+      }
+    }
+  }
   // Resolve direction against the old document. Node ids and local offsets may
   // change when delimiters are inserted, and the focus must stay on the same end.
   bool backwards = false;

@@ -749,10 +749,68 @@ void testIndentedCodeSerializationDropsPhantomTrailingNewline() {
       QStringLiteral("fenced trailing blank line should be preserved: '%1'").arg(serializer.serializeBlock(fenced)));
 }
 
+void testMathBlockAfterParagraphWithoutBlankLine() {
+  CmarkGfmParser parser;
+  ParseOptions options;
+  options.enableTable = true;
+  options.enableMath = true;
+
+  const QString markdown = QStringLiteral("For 2nd order loop filter\n"
+                                          "$$\n"
+                                          "\\Delta = \\frac{V_{FS}}{L-1}\\\\\n"
+                                          "$$\n"
+                                          "\n"
+                                          "![img](./a.png)\n"
+                                          "$$\n"
+                                          "y = x + 1\n"
+                                          "$$\n");
+  ParseResult parsed = parser.parseDocument(markdown, options);
+  require(parsed.root != nullptr, QStringLiteral("Parser returned null root for paragraph-followed math block"));
+  require(countMathBlocks(*parsed.root) == 2,
+          QStringLiteral("Expected 2 math blocks interrupting paragraphs when tables are enabled"));
+}
+
+void testTableInlineMathWithPipesAndNorms() {
+  CmarkGfmParser parser;
+  ParseOptions options;
+  options.enableTable = true;
+  options.enableMath = true;
+
+  const QString markdown = QStringLiteral(
+      "| Quantity | Symbol | Formula |\n"
+      "| --- | --- | --- |\n"
+      "| Error | $|E[k]|$ or $|\\varepsilon[k]|$ | $|E[k]| \\leq \\Delta/2$ |\n"
+      "| Norm | — | $E_{IADCN} = \\dfrac{2}{M} \\cdot \\|E[k]\\|_{\\max}$ |\n"
+      "| Currency | $250 | $80 |\n");
+  ParseResult parsed = parser.parseDocument(markdown, options);
+  require(parsed.root != nullptr, QStringLiteral("Parser returned null root for math table sample"));
+  const MarkdownNode& table = childAt(*parsed.root, 0);
+  require(table.type() == BlockType::Table, QStringLiteral("Expected table block"));
+  require(table.children().size() == 4, QStringLiteral("Expected 1 header row + 3 data rows"));
+
+  const MarkdownNode& row1 = *table.children()[1];
+  require(row1.children().size() == 3, QStringLiteral("Pipes inside $|E[k]|$ must not split table cells"));
+  require(countInlineMath(*row1.children()[1]) == 2, QStringLiteral("Row 1 col 2 must parse both $|E[k]|$ formulas"));
+  require(containsInlineMathText(*row1.children()[1], QStringLiteral("|E[k]|")),
+          QStringLiteral("Row 1 col 2 must keep |E[k]| intact"));
+
+  const MarkdownNode& row2 = *table.children()[2];
+  require(row2.children().size() == 3, QStringLiteral("Norm row must keep 3 columns"));
+  require(countInlineMath(*row2.children()[2]) == 1, QStringLiteral("Row 2 col 3 norm formula must parse as math"));
+  require(containsInlineMathText(*row2.children()[2], QStringLiteral("E_{IADCN} = \\dfrac{2}{M} \\cdot \\|E[k]\\|_{\\max}")),
+          QStringLiteral("Row 2 col 3 must preserve \\| norm escape inside inline math"));
+
+  const MarkdownNode& row3 = *table.children()[3];
+  require(row3.children().size() == 3, QStringLiteral("Currency row | $250 | $80 | must still split into 3 columns"));
+  require(countInlineMath(row3) == 0, QStringLiteral("Cross-cell currency must not merge into inline math"));
+}
+
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
   testMathSupport();
   testMathInHeadingsAndTables();
+  testMathBlockAfterParagraphWithoutBlankLine();
+  testTableInlineMathWithPipesAndNorms();
   testDoubleDollarInlineMath();
   testRelaxedInlineMathWhitespace();
   testStrictInlineMathDelimiters();

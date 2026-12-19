@@ -50,6 +50,9 @@ struct HitTestResult {
   // marker gutter of a task item). Consumed by the view to toggle the item
   // instead of placing the caret.
   bool taskCheckboxHit = false;
+  // True when the click landed on a code fence's fold/unfold toggle affordance
+  // (or anywhere on a collapsed code fence summary bar).
+  bool codeFoldToggleHit = false;
 
   bool isValid() const { return blockId.isValid(); }
 

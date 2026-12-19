@@ -19,15 +19,36 @@ QPair<qsizetype, qsizetype> selectedSourceRange(DocumentTab* tab) {
           qMax(range.anchor.text.sourceOffset, range.focus.text.sourceOffset)};
 }
 
+void applyFindHighlights(DocumentTab* tab, const SearchResults& results) {
+  if (!tab)
+    return;
+  const SearchMatch active = results.selectedIndex >= 0 ? results.selectedMatch : SearchMatch{-1, 0, {}};
+  if (tab->renderView)
+    tab->renderView->setSearchHighlights(results.matches, active);
+  if (tab->editor)
+    tab->editor->setSearchHighlights(results.matches, active);
+}
+
+void clearFindHighlights(DocumentTab* tab) {
+  if (!tab)
+    return;
+  if (tab->renderView)
+    tab->renderView->clearSearchHighlights();
+  if (tab->editor)
+    tab->editor->clearSearchHighlights();
+}
+
 void showMatch(DocumentTab* tab, const SearchResults& results) {
   if (results.selectedIndex < 0) {
     tab->lastFindOffset = -1;
+    clearFindHighlights(tab);
     tab->findBar->setResultInfo(-1, 0);
     return;
   }
   const auto& match = results.selectedMatch;
   tab->lastFindOffset = match.start;
   tab->lastFindLength = match.length;
+  applyFindHighlights(tab, results);
   if (tab->hasSourcePane()) {
     tab->editor->setSelection(match.start, match.start + match.length);
     tab->editor->ensureCursorVisible();
@@ -97,6 +118,7 @@ void muffin::MainWindow::showFindBar() {
   tab_->lastFindOffset = -1;
   tab_->findBar->setVisible(true);
   tab_->findBar->activateFind();
+  refreshFindHighlights();
 }
 
 void muffin::MainWindow::showReplaceBar() {
@@ -109,13 +131,82 @@ void muffin::MainWindow::hideFindBar() {
   if (tab_->findCancellation)
     tab_->findCancellation->store(true);
   tab_->session.cancelBatch();
+  clearFindHighlights(tab_);
   if (tab_->findBar)
     tab_->findBar->setVisible(false);
 }
 
-void muffin::MainWindow::performFind(const QString& text, bool forward, bool regularExpression, bool caseSensitive) {
-  if (text.isEmpty() || tab_->session.isOpenInProgress())
+void muffin::MainWindow::refreshFindHighlights() {
+  if (!tab_ || !tab_->findBar || !tab_->findBar->isVisible() || tab_->session.isOpenInProgress())
     return;
+  auto* tab = tab_;
+  const QString text = tab->findBar->searchText();
+  const bool regularExpression = tab->findBar->regularExpressionEnabled();
+  const bool caseSensitive = tab->findBar->caseSensitiveEnabled();
+  if (text.isEmpty()) {
+    if (tab->findCancellation)
+      tab->findCancellation->store(true);
+    tab->findCacheValid = false;
+    tab->lastFindOffset = -1;
+    clearFindHighlights(tab);
+    tab->findBar->setResultInfo(0, 0);
+    return;
+  }
+  if (tab->findCancellation)
+    tab->findCancellation->store(true);
+  const bool sameQuery = text == tab->lastFindText && regularExpression == tab->lastFindRegularExpression &&
+                         caseSensitive == tab->lastFindCaseSensitive;
+  if (sameQuery && tab->findCacheValid && tab->findRevision == tab->session.document().revision()) {
+    applyFindHighlights(tab, tab->findCache);
+    if (tab->findCache.totalMatches == 0)
+      tab->findBar->setResultInfo(-1, 0);
+    else if (tab->findCache.selectedIndex >= 0)
+      tab->findBar->setResultInfo(tab->findCache.selectedIndex, tab->findCache.totalMatches);
+    else
+      tab->findBar->setResultInfo(-1, tab->findCache.totalMatches);
+    return;
+  }
+  runSearch(
+      tab,
+      [=](const PieceTable& snapshot, const DocumentSearch::Cancellation& cancel) {
+        return SearchJobResult{
+            DocumentSearch::findAll(snapshot, text, {regularExpression, caseSensitive}, cancel),
+            {}};
+      },
+      [=, this](SearchJobResult result) {
+        if (tab_ != tab || !tab->findBar || !tab->findBar->isVisible() || tab->findBar->searchText() != text ||
+            tab->findBar->regularExpressionEnabled() != regularExpression ||
+            tab->findBar->caseSensitiveEnabled() != caseSensitive)
+          return;
+        if (!result.search.valid) {
+          clearFindHighlights(tab);
+          tab->findBar->setErrorText(tr("Invalid regular expression: %1").arg(result.search.error));
+          return;
+        }
+        result.search.selectedIndex = -1;
+        result.search.selectedMatch = {-1, 0, {}};
+        tab->lastFindText = text;
+        tab->lastFindRegularExpression = regularExpression;
+        tab->lastFindCaseSensitive = caseSensitive;
+        tab->lastFindOffset = -1;
+        tab->lastFindLength = 0;
+        tab->findRevision = tab->session.document().revision();
+        tab->findCacheValid = true;
+        tab->findCache = std::move(result.search);
+        applyFindHighlights(tab, tab->findCache);
+        if (tab->findCache.totalMatches == 0)
+          tab->findBar->setResultInfo(-1, 0);
+        else
+          tab->findBar->setResultInfo(-1, tab->findCache.totalMatches);
+      });
+}
+
+void muffin::MainWindow::performFind(const QString& text, bool forward, bool regularExpression, bool caseSensitive) {
+  if (text.isEmpty() || tab_->session.isOpenInProgress()) {
+    if (text.isEmpty())
+      clearFindHighlights(tab_);
+    return;
+  }
   auto* tab = tab_;
   const auto selected = selectedSourceRange(tab);
   const bool sameQuery = text == tab->lastFindText && regularExpression == tab->lastFindRegularExpression &&
@@ -146,6 +237,7 @@ void muffin::MainWindow::performFind(const QString& text, bool forward, bool reg
             tab->findBar->caseSensitiveEnabled() != caseSensitive)
           return;
         if (!result.search.valid) {
+          clearFindHighlights(tab);
           tab->findBar->setErrorText(tr("Invalid regular expression: %1").arg(result.search.error));
           return;
         }
@@ -190,6 +282,7 @@ void muffin::MainWindow::performReplace(const QString& findText, const QString& 
             tab->findBar->caseSensitiveEnabled() != caseSensitive)
           return;
         if (!result.search.valid) {
+          clearFindHighlights(tab);
           tab->findBar->setErrorText(tr("Invalid regular expression: %1").arg(result.search.error));
           return;
         }
@@ -239,6 +332,7 @@ void muffin::MainWindow::performReplaceAll(const QString& findText, const QStrin
             tab->findBar->caseSensitiveEnabled() != caseSensitive)
           return;
         if (!result.search.valid) {
+          clearFindHighlights(tab);
           tab->findBar->setErrorText(tr("Invalid regular expression: %1").arg(result.search.error));
           return;
         }

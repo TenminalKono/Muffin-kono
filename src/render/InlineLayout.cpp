@@ -815,6 +815,106 @@ QString InlineLayout::imageSrcAtLocalPos(QPointF localPos) const {
   return {};
 }
 
+InlineLayout::InlineMathRange InlineLayout::inlineMathRangeAtSourceOffset(qsizetype localSourceOffset) const {
+  if (localSourceOffset < 0) {
+    return {};
+  }
+  for (const MathAtom& atom : mathAtoms_) {
+    if (localSourceOffset >= atom.sourceStart && localSourceOffset < atom.sourceEnd &&
+        atom.visibleEnd > atom.visibleStart) {
+      return {atom.visibleStart, atom.visibleEnd, atom.contentSourceStart, atom.contentSourceEnd};
+    }
+  }
+  const auto& spans = projection_.spans();
+  for (qsizetype i = 0; i < spans.size(); ++i) {
+    const InlineProjectionSpan& span = spans.at(i);
+    if (span.type != InlineType::InlineMath || span.kind != InlineSpanKind::Text ||
+        span.visibleEnd <= span.visibleStart) {
+      continue;
+    }
+    qsizetype groupSourceStart = span.sourceStart;
+    qsizetype groupSourceEnd = span.sourceEnd;
+    if (i > 0 && spans.at(i - 1).type == InlineType::InlineMath &&
+        spans.at(i - 1).kind == InlineSpanKind::OpenMarker && spans.at(i - 1).sourceEnd == span.sourceStart) {
+      groupSourceStart = spans.at(i - 1).sourceStart;
+    }
+    if (i + 1 < spans.size() && spans.at(i + 1).type == InlineType::InlineMath &&
+        spans.at(i + 1).kind == InlineSpanKind::CloseMarker && spans.at(i + 1).sourceStart == span.sourceEnd) {
+      groupSourceEnd = spans.at(i + 1).sourceEnd;
+    }
+    if (localSourceOffset >= groupSourceStart && localSourceOffset < groupSourceEnd) {
+      const qsizetype contentStart = span.contentSourceStart >= 0 ? span.contentSourceStart : span.sourceStart;
+      const qsizetype contentEnd = span.contentSourceEnd >= contentStart ? span.contentSourceEnd : span.sourceEnd;
+      return {span.visibleStart, span.visibleEnd, contentStart, contentEnd};
+    }
+  }
+  return {};
+}
+
+InlineLayout::InlineMathRange InlineLayout::inlineMathRangeAtLocalPos(QPointF localPos) const {
+  if (!textLayout_) {
+    return {};
+  }
+  const TextLayoutPointHit hit = textLayoutHitForPoint(localPos);
+  const qsizetype position = hit.displayOffset;
+  for (const MathAtom& atom : mathAtoms_) {
+    if (position < atom.displayStart || position > atom.displayEnd || atom.visibleEnd <= atom.visibleStart) {
+      continue;
+    }
+    const QRectF startRect = textLayoutCursorRectForDisplayOffset(atom.displayStart);
+    const qreal atomWidth = atom.layout && atom.layout->valid() ? atom.layout->size.width() : 0.0;
+    const QRectF atomBox(startRect.left(), startRect.top(), qMax<qreal>(atomWidth, 4.0), startRect.height());
+    if (atomBox.adjusted(-2.0, -2.0, 2.0, 2.0).contains(localPos)) {
+      return {atom.visibleStart, atom.visibleEnd, atom.contentSourceStart, atom.contentSourceEnd};
+    }
+  }
+  const qsizetype projPos = projectionDisplayOffsetForLayoutOffset(position, hit.bias);
+  const auto& spans = projection_.spans();
+  for (qsizetype i = 0; i < spans.size(); ++i) {
+    const InlineProjectionSpan& span = spans.at(i);
+    if (span.type != InlineType::InlineMath || span.kind != InlineSpanKind::Text ||
+        span.visibleEnd <= span.visibleStart) {
+      continue;
+    }
+    qsizetype groupDisplayStart = span.displayStart;
+    qsizetype groupDisplayEnd = span.displayEnd;
+    if (i > 0 && spans.at(i - 1).type == InlineType::InlineMath &&
+        spans.at(i - 1).kind == InlineSpanKind::OpenMarker && spans.at(i - 1).sourceEnd == span.sourceStart) {
+      groupDisplayStart = qMin(groupDisplayStart, spans.at(i - 1).displayStart);
+    }
+    if (i + 1 < spans.size() && spans.at(i + 1).type == InlineType::InlineMath &&
+        spans.at(i + 1).kind == InlineSpanKind::CloseMarker && spans.at(i + 1).sourceStart == span.sourceEnd) {
+      groupDisplayEnd = qMax(groupDisplayEnd, spans.at(i + 1).displayEnd);
+    }
+    if (projPos < groupDisplayStart || projPos > groupDisplayEnd) {
+      continue;
+    }
+    bool inside = projPos > groupDisplayStart && projPos < groupDisplayEnd;
+    if (!inside) {
+      const auto layoutRange = layoutDisplayRangeForProjectionRange(groupDisplayStart, groupDisplayEnd);
+      if (layoutRange.valid) {
+        const QRectF startRect = textLayoutCursorRectForDisplayOffset(layoutRange.start);
+        const QRectF endRect = textLayoutCursorRectForDisplayOffset(layoutRange.end);
+        if (qAbs(startRect.top() - endRect.top()) < 1.0) {
+          const qreal left = qMin(startRect.left(), endRect.left());
+          const qreal right = qMax(startRect.left(), endRect.left());
+          inside = localPos.x() >= left - 1.0 && localPos.x() <= right + 1.0 &&
+                   localPos.y() >= startRect.top() - 2.0 && localPos.y() <= startRect.bottom() + 2.0;
+        } else {
+          inside = (projPos == groupDisplayStart && localPos.x() >= startRect.left()) ||
+                   (projPos == groupDisplayEnd && localPos.x() <= endRect.left());
+        }
+      }
+    }
+    if (inside) {
+      const qsizetype contentStart = span.contentSourceStart >= 0 ? span.contentSourceStart : span.sourceStart;
+      const qsizetype contentEnd = span.contentSourceEnd >= contentStart ? span.contentSourceEnd : span.sourceEnd;
+      return {span.visibleStart, span.visibleEnd, contentStart, contentEnd};
+    }
+  }
+  return {};
+}
+
 QRectF InlineLayout::cursorRect(qsizetype textOffset) const {
   for (const auto& atom : htmlAtoms_)
     if (textOffset > atom.visibleStart && textOffset < atom.visibleEnd)

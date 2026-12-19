@@ -41,7 +41,7 @@ struct ParseOptions {
   bool relaxedInlineMath = true;
   bool enableFrontMatter = true;
   bool enableAlertBox = true;
-  bool enableHighlight = false;
+  bool enableHighlight = true;
   bool enableSubscript = false;
   bool enableSuperscript = false;
   bool preserveSourceRange = true;

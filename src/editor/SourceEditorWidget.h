@@ -6,6 +6,7 @@
 #include <QStringView>
 
 #include "Export.h"
+#include "editor/DocumentSearch.h"
 #include "editor/ViewportPosition.h"
 
 class QEvent;
@@ -68,6 +69,8 @@ public:
   void selectNextOccurrence();
   qsizetype findText(QStringView text, qsizetype from = 0) const;
   qsizetype findTextBackward(QStringView text, qsizetype from = -1) const;
+  void setSearchHighlights(const QVector<SearchMatch>& matches, const SearchMatch& activeMatch = {});
+  void clearSearchHighlights();
   void ensureCursorVisible();
   void centerCursor();
   void setFocusMode(bool enabled);

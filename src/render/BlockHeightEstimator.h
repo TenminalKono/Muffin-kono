@@ -1,4 +1,5 @@
 #pragma once
+#include <QSet>
 #include <utility>
 
 #include "document/MarkdownNode.h"
@@ -19,12 +20,14 @@ public:
   using EstimateResult = BlockHeightEstimate;
   void beginPass(quint64 fontGeneration, bool codeBlockWrap, bool showLineNumbers);
   void setSelection(SelectionRange selection) { selection_ = std::move(selection); }
+  void setCollapsedCodeBlocks(const QSet<NodeId>* ids) { collapsedCodeBlocks_ = ids; }
   EstimateResult estimateHeight(const MarkdownNode& node, const RenderTheme& theme, qreal width, int depth = 0) const;
   CooperativeTask estimateHeightSteps(const MarkdownNode& node, const RenderTheme& theme, qreal width,
                                       EstimateResult& result, int depth = 0) const;
 
 private:
   SelectionRange selection_;
+  const QSet<NodeId>* collapsedCodeBlocks_ = nullptr;
   bool codeBlockWrap_ = true;
   bool showLineNumbers_ = false;
   quint64 fontGeneration_ = 0;

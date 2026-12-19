@@ -54,6 +54,16 @@ template <typename Text> SourceRange fullBlockSourceRange(const MarkdownNode& no
   return range;
 }
 
+// Byte offset of the first editable literal character: just past the opening fence/marker line.
+// For "```\nfoo\n```" that is index 4 (the 'f'); for an empty "```\n\n```" it is the blank line.
+template <typename Text> qsizetype literalContentStartOffsetOf(const Text& markdown, const MarkdownNode& node) {
+  const SourceRange range = node.sourceRange();
+  const qsizetype start = qBound<qsizetype>(0, range.byteStart, markdown.size());
+  const qsizetype newlineAt = markdown.indexOf(QLatin1Char('\n'), start);
+  const qsizetype bound = qMin<qsizetype>(markdown.size(), qMax(range.byteEnd, start));
+  return (newlineAt >= 0 && newlineAt < bound) ? newlineAt + 1 : start;
+}
+
 QString mathOpeningDelimiter(const MarkdownNode& node);
 QString mathClosingDelimiter(const MarkdownNode& node);
 QString mathOpeningDelimiter(MathDelimiter delimiter);

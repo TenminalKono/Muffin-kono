@@ -261,19 +261,54 @@ void MathRenderNode::paint(QPainter& painter, QPointF origin) const {
                text == QStringLiteral("\\overbracket") || text == QStringLiteral("\\underbracket")) {
       const bool over = text == QStringLiteral("\\overbrace") || text == QStringLiteral("\\overbracket");
       const bool bracket = text == QStringLiteral("\\overbracket") || text == QStringLiteral("\\underbracket");
-      const qreal y = over ? origin.y() - height + ruleThickness : origin.y() - ruleThickness;
+      const QRectF target(left, origin.y() - height, renderedWidth, height);
+      constexpr qreal kViewBoxWidth = 400000.0;
       if (bracket) {
-        painter.drawLine(QPointF(left, y), QPointF(right, y));
-        const qreal tick = height * 0.65;
-        painter.drawLine(QPointF(left, y), QPointF(left, over ? y + tick : y - tick));
-        painter.drawLine(QPointF(right, y), QPointF(right, over ? y + tick : y - tick));
+        const QString leftName = over ? QStringLiteral("leftbracketover") : QStringLiteral("leftbracketunder");
+        const QString rightName = over ? QStringLiteral("rightbracketover") : QStringLiteral("rightbracketunder");
+        const qreal vbHeight = over ? 440.0 : 410.0;
+        if (MathSvgGeometry::hasPath(leftName) && MathSvgGeometry::hasPath(rightName)) {
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(color);
+          const qreal halfW = renderedWidth * 0.502;
+          MathSvgGeometry::paintSlicedPath(painter, leftName, kViewBoxWidth, vbHeight, target,
+                                           QRectF(left, target.top(), halfW, height), Qt::AlignLeft);
+          MathSvgGeometry::paintSlicedPath(painter, rightName, kViewBoxWidth, vbHeight, target,
+                                           QRectF(right - halfW, target.top(), halfW, height), Qt::AlignRight);
+        } else {
+          const qreal y = over ? origin.y() - height + ruleThickness : origin.y() - ruleThickness;
+          painter.drawLine(QPointF(left, y), QPointF(right, y));
+          const qreal tick = height * 0.65;
+          painter.drawLine(QPointF(left, y), QPointF(left, over ? y + tick : y - tick));
+          painter.drawLine(QPointF(right, y), QPointF(right, over ? y + tick : y - tick));
+        }
       } else {
-        QPainterPath path;
-        const qreal notch = over ? y + height * 0.85 : y - height * 0.85;
-        path.moveTo(left, y);
-        path.cubicTo(left + width * 0.18, y, left + width * 0.18, notch, mid, notch);
-        path.cubicTo(left + width * 0.82, notch, left + width * 0.82, y, right, y);
-        painter.drawPath(path);
+        const QString leftName = over ? QStringLiteral("leftbrace") : QStringLiteral("leftbraceunder");
+        const QString midName = over ? QStringLiteral("midbrace") : QStringLiteral("midbraceunder");
+        const QString rightName = over ? QStringLiteral("rightbrace") : QStringLiteral("rightbraceunder");
+        constexpr qreal kBraceViewBoxHeight = 548.0;
+        if (MathSvgGeometry::hasPath(leftName) && MathSvgGeometry::hasPath(midName) &&
+            MathSvgGeometry::hasPath(rightName)) {
+          painter.setPen(Qt::NoPen);
+          painter.setBrush(color);
+          const qreal sideW = renderedWidth * 0.251;
+          const qreal midX = left + renderedWidth * 0.25;
+          const qreal midW = renderedWidth * 0.50;
+          MathSvgGeometry::paintSlicedPath(painter, leftName, kViewBoxWidth, kBraceViewBoxHeight, target,
+                                           QRectF(left, target.top(), sideW, height), Qt::AlignLeft);
+          MathSvgGeometry::paintSlicedPath(painter, midName, kViewBoxWidth, kBraceViewBoxHeight, target,
+                                           QRectF(midX, target.top(), midW, height), Qt::AlignHCenter);
+          MathSvgGeometry::paintSlicedPath(painter, rightName, kViewBoxWidth, kBraceViewBoxHeight, target,
+                                           QRectF(right - sideW, target.top(), sideW, height), Qt::AlignRight);
+        } else {
+          const qreal edgeY = over ? origin.y() - ruleThickness : origin.y() - height + ruleThickness;
+          const qreal cuspY = over ? origin.y() - height + ruleThickness : origin.y() - ruleThickness;
+          QPainterPath path;
+          path.moveTo(left, edgeY);
+          path.cubicTo(left + renderedWidth * 0.18, edgeY, left + renderedWidth * 0.18, cuspY, mid, cuspY);
+          path.cubicTo(left + renderedWidth * 0.82, cuspY, left + renderedWidth * 0.82, edgeY, right, edgeY);
+          painter.drawPath(path);
+        }
       }
     } else {
       const bool leftArrow =

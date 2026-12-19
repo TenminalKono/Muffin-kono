@@ -1705,8 +1705,15 @@ std::unique_ptr<MathRenderNode> MathBuilder::makeBraceGlyph(const MathParseNode&
   auto brace = std::make_unique<MathRenderNode>();
   brace->kind = MathRenderKind::Stretchy;
   brace->text = node.label;
-  brace->width = qMax<qreal>(body.width, options_.fontPointSize() * 1.6);
-  brace->height = options_.fontPointSize() * 0.548;
+  const qreal em = options_.fontPointSize();
+  brace->width = qMax<qreal>(body.width, em * 1.6);
+  if (node.label == QStringLiteral("\\overbracket")) {
+    brace->height = em * 0.440;
+  } else if (node.label == QStringLiteral("\\underbracket")) {
+    brace->height = em * 0.410;
+  } else {
+    brace->height = em * 0.548;
+  }
   brace->depth = 0.0;
   brace->ruleThickness = ruleThickness(options_);
   brace->color = options_.color();
